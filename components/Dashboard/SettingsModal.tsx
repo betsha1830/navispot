@@ -7,6 +7,8 @@ import {
   DashboardLayout,
   DASHBOARD_LAYOUT_OPTIONS,
 } from "@/lib/layout/dashboard-layout"
+import { useLidarrStatus } from "@/components/LidarrRequest/useLidarrStatus"
+import { LidarrSettingsSection } from "./LidarrSettingsSection"
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -20,7 +22,7 @@ interface SettingsModalProps {
   onExportPlaylistsAsPublicChange: (isPublic: boolean) => void
 }
 
-type SettingsSection = "data" | "layout" | "export"
+type SettingsSection = "data" | "layout" | "export" | "lidarr"
 
 interface UnstarProgress {
   processed: number
@@ -45,9 +47,17 @@ export function SettingsModal({
   onExportPlaylistsAsPublicChange,
 }: SettingsModalProps) {
   const { navidrome } = useAuth()
-  const [activeSection, setActiveSection] = useState<SettingsSection>("data")
+  const [selectedSection, setActiveSection] = useState<SettingsSection>("data")
   const [showConfirm, setShowConfirm] = useState(false)
   const [status, setStatus] = useState<ActionStatus>({ kind: "idle" })
+  const {
+    status: lidarrStatus,
+    settings: lidarrSettings,
+    refresh: refreshLidarrStatus,
+  } = useLidarrStatus()
+  const isLidarrEnabled = lidarrStatus?.enabled === true
+  const activeSection: SettingsSection =
+    selectedSection === "lidarr" && !isLidarrEnabled ? "data" : selectedSection
 
   const isConnected =
     navidrome.isConnected &&
@@ -229,6 +239,22 @@ export function SettingsModal({
               >
                 Export
               </button>
+              {isLidarrEnabled && (
+                <button
+                  role="tab"
+                  aria-selected={activeSection === "lidarr"}
+                  aria-controls="settings-panel-lidarr"
+                  id="settings-tab-lidarr"
+                  onClick={() => setActiveSection("lidarr")}
+                  className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all cursor-pointer ${
+                    activeSection === "lidarr"
+                      ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm"
+                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                  }`}
+                >
+                  Lidarr
+                </button>
+              )}
             </div>
           </div>
 
@@ -487,6 +513,14 @@ export function SettingsModal({
                   </div>
                 </div>
               </div>
+            )}
+
+            {activeSection === "lidarr" && isLidarrEnabled && (
+              <LidarrSettingsSection
+                settings={lidarrSettings}
+                isAuthorised={lidarrStatus?.authorised === true}
+                onAccessCodeSaved={refreshLidarrStatus}
+              />
             )}
           </div>
         </div>
