@@ -77,6 +77,18 @@ describe('pickReleaseGroup', () => {
     expect(result?.fellBackToAlbum).toBe(true)
   })
 
+  it('falls back to the album when the only single is unrelated', () => {
+    const groups = [
+      buildGroup({ id: 'unrelated-single', title: 'Harder Better Faster Stronger Remix Pack', primaryType: 'Single' }),
+      buildGroup({ id: 'album', title: 'One More Time', primaryType: 'Album' }),
+    ]
+
+    const result = pickReleaseGroup(groups, buildSong({ mode: 'single', album: 'One More Time' }))
+
+    expect(result?.group.id).toBe('album')
+    expect(result?.fellBackToAlbum).toBe(true)
+  })
+
   it('returns null when nothing is similar enough', () => {
     const result = pickReleaseGroup([buildGroup({ title: 'Completely Unrelated Zzzz' })], buildSong())
 

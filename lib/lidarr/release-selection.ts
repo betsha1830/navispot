@@ -65,10 +65,10 @@ const pickFullRelease = <T>(
 const select = <T>(candidates: Candidate<T>[], song: SongToResolve): Selection<T> | null => {
   if (song.mode === 'single') {
     const singles = candidates.filter(({ type }) => SINGLE_LIKE_TYPES.includes(type.toLowerCase()))
-    const single = singles.length > 0 ? pickBest(singles, song.title) : null
+    const single = pickBest(singles, song.title)
     if (single) return { source: single.source, fellBackToAlbum: false }
 
-    const fallback = singles.length > 0 ? null : pickFullRelease(candidates, song)
+    const fallback = pickFullRelease(candidates, song)
     return fallback ? { source: fallback.source, fellBackToAlbum: true } : null
   }
 
