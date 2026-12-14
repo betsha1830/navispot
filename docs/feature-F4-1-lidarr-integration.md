@@ -6,7 +6,7 @@ The Lidarr integration lets a self-hosted NaviSpot ask the user's own Lidarr to 
 
 ### Purpose and Functionality
 
-- Resolve each unmatched song to a MusicBrainz release group, by ISRC first and by artist and title as a fallback
+- Resolve each unmatched song to a MusicBrainz release group, by ISRC first and by artist and title as a fallback; the text fallback only accepts releases by the song's artist
 - Let the user choose per song between the full release and just the song (the single or EP)
 - Show every resolved release in a review dialog before anything is sent
 - Add the confirmed releases to Lidarr as monitored and start a search
@@ -39,9 +39,9 @@ Every route except `status` requires the `X-NaviSpot-Lidarr-Code` header. The co
 
 ### Flow
 
-1. `useLidarrStatus` calls `status`; the **Send to Lidarr** button (next to **Download unmatched**) appears only when the feature is enabled and the stored access code is accepted.
-2. The user opens the dialog. Songs are sent to `resolve` in batches of up to five. The server looks each up on MusicBrainz by ISRC (at most one request per second server-wide, `NaviSpot/0.1.0 ( https://github.com/betsha1830/navispot )` User-Agent, one retry after `Retry-After` on a 503), then matches the result against Lidarr.
-3. The user reviews the result per song, can switch between Full release and Just this song, and sees a warning when the chosen metadata profile excludes singles and EPs.
+1. `useLidarrStatus` calls `status`; the **Send to Lidarr** button (next to **Download**) appears only when the feature is enabled and the stored access code is accepted.
+2. The user opens the dialog. Songs are sent to `resolve` in batches of up to five. The server looks each up on MusicBrainz by ISRC (at most one request per second server-wide, `NaviSpot/0.1.0 ( https://github.com/betsha1830/navispot )` User-Agent, one retry after `Retry-After` on a 503; a `Retry-After` longer than 10 seconds is not waited for and the lookup falls back to text), then matches the result against Lidarr. In Just this song mode without a matching single or EP, the server searches Lidarr again by artist and album and offers the full release instead, marked "fell back to album".
+3. The user reviews the result per song, including the release's artist, can switch between Full release and Just this song, and sees a warning when the chosen metadata profile excludes singles and EPs. Rows that fell back to an album start unticked; every other sendable row starts ticked.
 4. Nothing is sent to Lidarr until the user confirms. `request` then adds each release to Lidarr as monitored and triggers a search, returning `requested`, `already-requested` or `failed` per target.
 
 All upstream calls time out after 10 seconds.
@@ -69,7 +69,7 @@ Stored in the browser under `navispot-lidarr-settings` (`lib/settings/lidarr-set
 | `lib/lidarr/types.ts` | Shared types and the access code header name |
 | `lib/musicbrainz/server-client.ts` | Rate-limited MusicBrainz ISRC lookup |
 | `lib/settings/lidarr-settings.ts` | Browser-stored Lidarr settings |
-| `lib/dashboard/song-identity.ts` | Stable song keys |
+| `lib/dashboard/song-identity.ts` | Extracts the ISRC (normalised) and primary artist from a Spotify track |
 | `components/LidarrRequest/LidarrRequestDialog.tsx` | Review dialog |
 | `components/LidarrRequest/LidarrRequestRow.tsx` | One song in the dialog |
 | `components/LidarrRequest/request-helpers.ts` | Dialog helpers |
@@ -77,7 +77,7 @@ Stored in the browser under `navispot-lidarr-settings` (`lib/settings/lidarr-set
 | `components/Dashboard/LidarrSettingsSection.tsx` | Settings section |
 | `components/Dashboard/unmatched-songs.ts` | Unmatched song selection |
 
-Modified: `components/Dashboard/SongsPanel.tsx` (Send to Lidarr button and dialog), `components/Dashboard/SettingsModal.tsx` (Lidarr section), `components/Dashboard/Dashboard.tsx`, and the Spotify and matching types to carry the ISRC and primary artist on songs.
+Modified: `components/Dashboard/SongsPanel.tsx` (Send to Lidarr button and dialog, and the optional `isrc` and `primaryArtist` fields on `Song`), `components/Dashboard/SettingsModal.tsx` (Lidarr section) and `components/Dashboard/Dashboard.tsx` (fills those fields from each Spotify track). The Spotify and matching types are unchanged.
 
 ## Testing
 
@@ -94,4 +94,4 @@ Run with `npm test`.
 
 **Date Implemented:** December 14, 2026
 
-**Status:** Completed
+**Status:** Implemented; manual verification against a real Lidarr pending

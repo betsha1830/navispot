@@ -151,15 +151,15 @@ LIDARR_ACCESS_CODE=your_access_code
 **Using it:**
 
 1. In NaviSpot, open Settings → Lidarr and enter the access code. Choose the root folder, quality profile and metadata profile Lidarr should use, and whether requests default to the full release or just the song.
-2. After matching a playlist, use the **Send to Lidarr** button next to **Download unmatched**.
-3. Review each song in the dialog. The server looks each song up on MusicBrainz by ISRC (at most one request per second, identified by a NaviSpot User-Agent) and falls back to a text search. Nothing is sent to Lidarr until you confirm in the dialog.
+2. After matching a playlist, use the **Send to Lidarr** button next to **Download**.
+3. Review each song in the dialog, which shows the release and its artist. The server looks each song up on MusicBrainz by ISRC (at most one request per second, identified by a NaviSpot User-Agent) and falls back to a text search that only accepts releases by the song's artist. When "Just this song" finds no single or EP, the dialog offers the full album instead, unticked so that you choose whether to send it. Nothing is sent to Lidarr until you confirm in the dialog.
 4. Songs that are already requested in Lidarr are reported as "already requested".
 
 **Requirements and limits:**
 
 - **Self-hosting is required.** The Lidarr URL and API key are read by the NaviSpot server, so the server must be able to reach your Lidarr. The public demo does not support Lidarr.
 - For "Just this song" requests, Lidarr's metadata profile must include **Single** and **EP** release types, otherwise Lidarr will not fetch them. The dialog warns when the chosen profile excludes them.
-- Without an access code in the browser, or with a wrong one, the Lidarr endpoints answer 401. With the variables unset they answer 404 and the Lidarr UI stays hidden.
+- Without an access code in the browser, or with a wrong one, the Lidarr endpoints answer 401. With the variables unset every Lidarr endpoint except status answers 404 and the Lidarr UI stays hidden.
 
 See [docs/feature-F4-1-lidarr-integration.md](docs/feature-F4-1-lidarr-integration.md) for details.
 
