@@ -77,4 +77,13 @@ describe('request helpers', () => {
       ]),
     ).toBe('Requested 2 releases, 0 already requested, 1 failed')
   })
+
+  it('uses the singular for one requested release', () => {
+    expect(
+      summariseOutcomes([
+        { foreignAlbumId: 'a', outcome: 'requested' },
+        { foreignAlbumId: 'b', outcome: 'already-requested' },
+      ]),
+    ).toBe('Requested 1 release, 1 already requested, 0 failed')
+  })
 })

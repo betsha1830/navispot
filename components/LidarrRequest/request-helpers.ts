@@ -89,5 +89,7 @@ export const summariseOutcomes = (results: RequestResult[]): string => {
   const countOf = (outcome: RequestResult['outcome']): number =>
     results.filter((result) => result.outcome === outcome).length
 
-  return `Requested ${countOf('requested')} releases, ${countOf('already-requested')} already requested, ${countOf('failed')} failed`
+  const requestedCount = countOf('requested')
+
+  return `Requested ${requestedCount} ${requestedCount === 1 ? 'release' : 'releases'}, ${countOf('already-requested')} already requested, ${countOf('failed')} failed`
 }

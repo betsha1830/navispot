@@ -337,7 +337,7 @@ describe('LidarrRequestDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
 
     await waitFor(() =>
-      expect(toast.showWarning).toHaveBeenCalledWith('Requested 1 releases, 1 already requested, 1 failed'),
+      expect(toast.showWarning).toHaveBeenCalledWith('Requested 1 release, 1 already requested, 1 failed'),
     )
   })
 
