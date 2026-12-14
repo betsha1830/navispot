@@ -163,11 +163,11 @@
 **Interfaces:**
 - Consumes: `MbReleaseGroup` (Task 3), `LidarrAlbum` (Task 2), and `ReleaseMode`/`SongToResolve` (Task 1).
 - Produces:
-  - `normaliseTitle(title: string): string`: lowercases, strips bracketed or dash-suffixed qualifiers (`deluxe`, `remaster(ed)`, `expanded`, `anniversary`, `edition`, a 4-digit year) and punctuation, and collapses whitespace.
+  - `normaliseTitle(title: string): string`: lowercases, strips bracketed or dash-suffixed qualifiers (`deluxe`, `remaster(ed)`, `expanded`, `anniversary`, `edition`, a 4-digit year) and punctuation, and collapses whitespace. Compose the existing `normalizeAlbumName` and `stripTitleSuffix` from `lib/matching/fuzzy.ts` first, and add rules only where a test below fails.
   - `pickReleaseGroup(groups: MbReleaseGroup[], song: SongToResolve): { group: MbReleaseGroup; fellBackToAlbum: boolean } | null`
   - `pickLidarrAlbum(albums: LidarrAlbum[], song: SongToResolve): { album: LidarrAlbum; fellBackToAlbum: boolean } | null`
   - `buildTextTerm(song: SongToResolve, mode: ReleaseMode): string` → `"<artist> <album>"` for `full-release`, `"<artist> <title>"` for `single`.
-- Selection rules (the same for both pickers; title similarity uses `lib/matching/fuzzy.ts`'s existing similarity function on normalised titles):
+- Selection rules (the same for both pickers; title similarity is `calculateSimilarity` from `lib/matching/fuzzy.ts` on normalised titles):
   - `full-release`: the Album-type release with the best similarity to `song.album`. If there are none, the best match of any type.
   - `single`: the Single- or EP-type release with the best similarity to `song.title`, ties broken by the earliest date. If there are none, apply the `full-release` rule and set `fellBackToAlbum: true`.
   - Best similarity below 0.6 → `null`.
