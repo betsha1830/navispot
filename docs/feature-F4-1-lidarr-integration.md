@@ -1,0 +1,97 @@
+# Feature F4.1: Lidarr Integration
+
+## Overview
+
+The Lidarr integration lets a self-hosted NaviSpot ask the user's own Lidarr to download songs that did not match in Navidrome. It is optional and off by default.
+
+### Purpose and Functionality
+
+- Resolve each unmatched song to a MusicBrainz release group, by ISRC first and by artist and title as a fallback
+- Let the user choose per song between the full release and just the song (the single or EP)
+- Show every resolved release in a review dialog before anything is sent
+- Add the confirmed releases to Lidarr as monitored and start a search
+- Report songs that are already requested as "already requested"
+
+### Enabling
+
+The feature is enabled only when all three server environment variables are set:
+
+| Variable | Description |
+|----------|-------------|
+| `LIDARR_URL` | Address of Lidarr, reachable from the NaviSpot server |
+| `LIDARR_API_KEY` | Lidarr API key; never sent to the browser, logged or included in errors |
+| `LIDARR_ACCESS_CODE` | Shared secret the user enters in Settings → Lidarr; generate with `openssl rand -hex 16` |
+
+When any is missing, every `/api/lidarr/*` route except `status` returns 404 and the UI stays hidden. The public demo does not support Lidarr.
+
+## Implementation Details
+
+### Routes
+
+| Route | Method | Description |
+|-------|--------|-------------|
+| `/api/lidarr/status` | GET | Reports `enabled`, `authorised` and, for an authorised caller, `reachable` and Lidarr `version` |
+| `/api/lidarr/options` | GET | Lidarr root folders, quality profiles and metadata profiles (with whether each allows singles and EPs) |
+| `/api/lidarr/resolve` | POST | Resolves 1 to 5 songs to the release each would be requested as, one after another to respect the MusicBrainz rate limit |
+| `/api/lidarr/request` | POST | Sends 1 to 100 confirmed targets (release group id, root folder, quality profile, metadata profile) to Lidarr |
+
+Every route except `status` requires the `X-NaviSpot-Lidarr-Code` header. The code is trimmed, length-checked and compared with `crypto.timingSafeEqual`; a missing or wrong code returns 401. Lidarr failures map to fixed-message 502 responses and the browser never supplies a URL or host.
+
+### Flow
+
+1. `useLidarrStatus` calls `status`; the **Send to Lidarr** button (next to **Download unmatched**) appears only when the feature is enabled and the stored access code is accepted.
+2. The user opens the dialog. Songs are sent to `resolve` in batches of up to five. The server looks each up on MusicBrainz by ISRC (at most one request per second server-wide, `NaviSpot/0.1.0 ( https://github.com/betsha1830/navispot )` User-Agent, one retry after `Retry-After` on a 503), then matches the result against Lidarr.
+3. The user reviews the result per song, can switch between Full release and Just this song, and sees a warning when the chosen metadata profile excludes singles and EPs.
+4. Nothing is sent to Lidarr until the user confirms. `request` then adds each release to Lidarr as monitored and triggers a search, returning `requested`, `already-requested` or `failed` per target.
+
+All upstream calls time out after 10 seconds.
+
+### Settings
+
+Stored in the browser under `navispot-lidarr-settings` (`lib/settings/lidarr-settings.ts`): access code, default mode (`full-release` or `single`), root folder path, quality profile id and metadata profile id. They are edited in Settings → Lidarr.
+
+### Files Added
+
+| File | Description |
+|------|-------------|
+| `app/api/lidarr/status/route.ts` | Status route |
+| `app/api/lidarr/options/route.ts` | Options route |
+| `app/api/lidarr/resolve/route.ts` | Resolve route |
+| `app/api/lidarr/request/route.ts` | Request route |
+| `lib/lidarr/config.ts` | Reads the environment and checks the access code |
+| `lib/lidarr/route-guard.ts` | Shared 404, 401 and error mapping with redaction |
+| `lib/lidarr/server-client.ts` | Server-side Lidarr API client |
+| `lib/lidarr/client.ts` | Browser client for the NaviSpot routes |
+| `lib/lidarr/resolve.ts` | Resolves a song to a release |
+| `lib/lidarr/release-selection.ts` | Chooses the release group for a song |
+| `lib/lidarr/grouping.ts` | Groups songs by release |
+| `lib/lidarr/request.ts` | Sends targets to Lidarr |
+| `lib/lidarr/types.ts` | Shared types and the access code header name |
+| `lib/musicbrainz/server-client.ts` | Rate-limited MusicBrainz ISRC lookup |
+| `lib/settings/lidarr-settings.ts` | Browser-stored Lidarr settings |
+| `lib/dashboard/song-identity.ts` | Stable song keys |
+| `components/LidarrRequest/LidarrRequestDialog.tsx` | Review dialog |
+| `components/LidarrRequest/LidarrRequestRow.tsx` | One song in the dialog |
+| `components/LidarrRequest/request-helpers.ts` | Dialog helpers |
+| `components/LidarrRequest/useLidarrStatus.ts` | Status hook |
+| `components/Dashboard/LidarrSettingsSection.tsx` | Settings section |
+| `components/Dashboard/unmatched-songs.ts` | Unmatched song selection |
+
+Modified: `components/Dashboard/SongsPanel.tsx` (Send to Lidarr button and dialog), `components/Dashboard/SettingsModal.tsx` (Lidarr section), `components/Dashboard/Dashboard.tsx`, and the Spotify and matching types to carry the ISRC and primary artist on songs.
+
+## Testing
+
+Vitest tests sit next to each file as `*.test.ts(x)`. Route handler and server client tests stub `fetch`; no real Lidarr or MusicBrainz is called.
+
+- `app/api/lidarr/routes.test.ts`: 404 when off, 401 on a bad code, validation, error mapping
+- `lib/lidarr/*.test.ts`, `lib/musicbrainz/server-client.test.ts`: config, clients, resolving, selection, grouping, requesting, rate limiting
+- `lib/settings/lidarr-settings.test.ts`, `lib/dashboard/song-identity.test.ts`
+- `components/LidarrRequest/*.test.ts(x)`, `components/Dashboard/SettingsModal.lidarr.test.tsx`, `SongsPanel.test.tsx`, `unmatched-songs.test.ts`: dialog, settings and button behaviour
+
+Run with `npm test`.
+
+## Date and Status
+
+**Date Implemented:** December 14, 2026
+
+**Status:** Completed

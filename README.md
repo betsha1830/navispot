@@ -26,6 +26,7 @@
 - [🎯 How It Works](#-how-it-works)
 - [📸 Screenshots](#-screenshots)
 - [⚙️ Setup](#%EF%B8%8F-setup)
+- [🎵 Lidarr (optional)](#-lidarr-optional)
 - [📦 Deployment](#-deployment)
 - [💝 Donations](#-donations)
 - [🛠️ Tech Stack](#%EF%B8%8F-tech-stack)
@@ -44,6 +45,7 @@
 - **📤 JSON Export** – Export unmatched tracks as JSON
 - **⚡ Real-time Progress** – Live export tracking with match statistics
 - **👁️ Export Preview** – Review matches before committing
+- **🎵 Lidarr Requests (optional, self-hosted)** – Send songs that did not match in Navidrome to your Lidarr to be downloaded, after reviewing them in a dialog
 - **🧹 Clear Imported** – One-click button with confirmation modal to wipe all imported playlists
 
 ---
@@ -127,6 +129,39 @@ bun dev
   1. localhost: `http://127.0.0.1:3000/api/auth/callback`
   2. Remote host: `https://your-domain.com/api/auth/callback`
 4. Copy Client ID & Secret to `.env.local`
+
+---
+
+## 🎵 Lidarr (optional)
+
+NaviSpot can ask your own [Lidarr](https://lidarr.audio) to download songs that did not match in Navidrome. It is off unless all three variables below are set.
+
+**Environment variables** (set them where the NaviSpot server runs, for example in `.env.local`):
+
+```env
+LIDARR_URL=http://lidarr:8686
+LIDARR_API_KEY=your_lidarr_api_key
+LIDARR_ACCESS_CODE=your_access_code
+```
+
+- `LIDARR_URL` is the address of Lidarr as seen from the NaviSpot server.
+- `LIDARR_API_KEY` is found in Lidarr under Settings → General. It stays on the server and is never sent to the browser.
+- `LIDARR_ACCESS_CODE` is a secret you choose. Generate one with `openssl rand -hex 16`.
+
+**Using it:**
+
+1. In NaviSpot, open Settings → Lidarr and enter the access code. Choose the root folder, quality profile and metadata profile Lidarr should use, and whether requests default to the full release or just the song.
+2. After matching a playlist, use the **Send to Lidarr** button next to **Download unmatched**.
+3. Review each song in the dialog. The server looks each song up on MusicBrainz by ISRC (at most one request per second, identified by a NaviSpot User-Agent) and falls back to a text search. Nothing is sent to Lidarr until you confirm in the dialog.
+4. Songs that are already requested in Lidarr are reported as "already requested".
+
+**Requirements and limits:**
+
+- **Self-hosting is required.** The Lidarr URL and API key are read by the NaviSpot server, so the server must be able to reach your Lidarr. The public demo does not support Lidarr.
+- For "Just this song" requests, Lidarr's metadata profile must include **Single** and **EP** release types, otherwise Lidarr will not fetch them. The dialog warns when the chosen profile excludes them.
+- Without an access code in the browser, or with a wrong one, the Lidarr endpoints answer 401. With the variables unset they answer 404 and the Lidarr UI stays hidden.
+
+See [docs/feature-F4-1-lidarr-integration.md](docs/feature-F4-1-lidarr-integration.md) for details.
 
 ---
 
@@ -281,6 +316,7 @@ Feature docs available in `docs/`:
 | **F1** | Setup, OAuth, API Clients, Auth                   |
 | **F2** | Matching (ISRC, Fuzzy, Strict), Export, Favorites |
 | **F3** | UI Components, Dashboard, Progress Tracking       |
+| **F4** | Lidarr integration (optional)                     |
 
 See [full feature index](docs/) for details.
 
