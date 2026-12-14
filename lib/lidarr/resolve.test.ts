@@ -163,6 +163,33 @@ describe('resolveSong', () => {
     expect(result.fellBackToAlbum).toBe(true)
   })
 
+  it('looks up the full release by artist and album when the title lookup finds no single', async () => {
+    const lookupAlbums = vi
+      .fn()
+      .mockResolvedValueOnce([buildAlbum({ foreignAlbumId: 'live-album', title: 'Alive 2007' })])
+      .mockResolvedValueOnce([buildAlbum()])
+
+    const result = await resolveSong(buildSong({ isrc: undefined, mode: 'single' }), {
+      lidarr: buildLidarr(lookupAlbums),
+      lookupIsrc: vi.fn(),
+    })
+
+    expect(lookupAlbums.mock.calls).toEqual([['Daft Punk One More Time'], ['Daft Punk Discovery']])
+    expect(result).toMatchObject({ foundBy: 'text', fellBackToAlbum: true, release: { foreignAlbumId: 'group-id' } })
+  })
+
+  it('does not run the album lookup when the title lookup finds a single', async () => {
+    const lookupAlbums = vi.fn().mockResolvedValue([buildAlbum({ title: 'One More Time', albumType: 'Single' })])
+
+    const result = await resolveSong(buildSong({ isrc: undefined, mode: 'single' }), {
+      lidarr: buildLidarr(lookupAlbums),
+      lookupIsrc: vi.fn(),
+    })
+
+    expect(lookupAlbums).toHaveBeenCalledTimes(1)
+    expect(result.fellBackToAlbum).toBe(false)
+  })
+
   it('returns no release when nothing is found', async () => {
     const result = await resolveSong(buildSong({ isrc: undefined }), {
       lidarr: buildLidarr(vi.fn().mockResolvedValue([])),

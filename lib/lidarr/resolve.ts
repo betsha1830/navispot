@@ -78,8 +78,17 @@ const findByIsrc = async (
   }
 }
 
-const findByText = async (song: SongToResolve, { lidarr }: ResolverDependencies): Promise<Found | null> =>
-  pickLidarrAlbum(await lidarr.lookupAlbums(buildTextTerm(song, song.mode)), song)
+const findByText = async (song: SongToResolve, { lidarr }: ResolverDependencies): Promise<Found | null> => {
+  const match = pickLidarrAlbum(await lidarr.lookupAlbums(buildTextTerm(song, song.mode)), song)
+  if (song.mode !== 'single' || (match && !match.fellBackToAlbum)) return match
+
+  const fullRelease = pickLidarrAlbum(await lidarr.lookupAlbums(buildTextTerm(song, 'full-release')), {
+    ...song,
+    mode: 'full-release',
+  })
+
+  return fullRelease ? { album: fullRelease.album, fellBackToAlbum: true } : match
+}
 
 export const resolveSong = async (
   song: SongToResolve,
