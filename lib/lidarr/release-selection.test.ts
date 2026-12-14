@@ -139,6 +139,41 @@ describe('pickLidarrAlbum', () => {
   it('returns null when nothing is similar enough', () => {
     expect(pickLidarrAlbum([buildAlbum({ title: 'Completely Unrelated Zzzz' })], buildSong())).toBeNull()
   })
+
+  it('picks the release by the song artist when another artist has a same-titled release', () => {
+    const albums = [
+      buildAlbum({
+        foreignAlbumId: 'other-artist',
+        title: 'Home',
+        releaseDate: '1990-01-01T00:00:00Z',
+        artist: { artistName: 'Someone Else Entirely', foreignArtistId: 'other-artist-id' },
+      }),
+      buildAlbum({ foreignAlbumId: 'right-artist', title: 'Home', releaseDate: '2010-01-01T00:00:00Z' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong({ album: 'Home' }))
+
+    expect(result?.album.foreignAlbumId).toBe('right-artist')
+  })
+
+  it('returns null when only another artist has a matching release', () => {
+    const albums = [
+      buildAlbum({
+        title: 'Home',
+        artist: { artistName: 'Someone Else Entirely', foreignArtistId: 'other-artist-id' },
+      }),
+    ]
+
+    expect(pickLidarrAlbum(albums, buildSong({ album: 'Home' }))).toBeNull()
+  })
+
+  it('matches the artist ignoring a featured artist suffix', () => {
+    const albums = [
+      buildAlbum({ title: 'Home', artist: { artistName: 'Daft Punk feat. Pharrell', foreignArtistId: 'artist-id' } }),
+    ]
+
+    expect(pickLidarrAlbum(albums, buildSong({ album: 'Home' }))?.album.foreignAlbumId).toBe('album-id')
+  })
 })
 
 describe('buildTextTerm', () => {

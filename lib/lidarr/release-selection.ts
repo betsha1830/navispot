@@ -2,6 +2,7 @@ import type { MbReleaseGroup } from '@/lib/musicbrainz/server-client'
 import {
   calculateSimilarity,
   normalizeAlbumName,
+  normalizeArtistName,
   stripTitleSuffix,
 } from '@/lib/matching/fuzzy'
 import type { LidarrAlbum } from './server-client'
@@ -33,6 +34,9 @@ const scoreCandidates = <T>(
     candidate,
     score: calculateSimilarity(normaliseTitle(candidate.title), normaliseTitle(target)),
   }))
+
+const isSameArtist = (candidateArtist: string, songArtist: string): boolean =>
+  calculateSimilarity(normalizeArtistName(candidateArtist), normalizeArtistName(songArtist)) >= MINIMUM_SIMILARITY
 
 const compareDates = (first?: string, second?: string): number => {
   if (first === second) return 0
@@ -98,7 +102,7 @@ export const pickLidarrAlbum = (
   song: SongToResolve
 ): { album: LidarrAlbum; fellBackToAlbum: boolean } | null => {
   const selection = select(
-    albums.map((album) => ({
+    albums.filter(({ artist }) => isSameArtist(artist.artistName, song.artist)).map((album) => ({
       source: album,
       title: album.title,
       type: album.albumType,
