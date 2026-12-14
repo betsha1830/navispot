@@ -1,0 +1,261 @@
+"use client"
+
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useToast } from '@/components/Toast'
+import type { Song } from '@/components/Dashboard/SongsPanel'
+import { fetchLidarrOptions, requestReleases, resolveSongs } from '@/lib/lidarr/client'
+import { groupResolvedSongs, type ReviewRow } from '@/lib/lidarr/grouping'
+import type { LidarrOptions, ReleaseMode, RequestResult, ResolveResult } from '@/lib/lidarr/types'
+import { loadLidarrSettings } from '@/lib/settings/lidarr-settings'
+import { LidarrRequestRow } from './LidarrRequestRow'
+import {
+  RESOLVE_BATCH_SIZE,
+  buildRequestTargets,
+  buildSongsToResolve,
+  chunk,
+  failedResults,
+  getChosenProfiles,
+  isRowSendable,
+  isSinglesWarningNeeded,
+  replaceResults,
+  rowId,
+  summariseOutcomes,
+} from './request-helpers'
+
+interface LidarrRequestDialogProps {
+  songs: Song[]
+  open: boolean
+  onClose: () => void
+}
+
+const errorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error && error.message ? error.message : fallback
+
+/**
+ * Looks up the given unmatched songs in Lidarr's catalogue and lets the user choose which
+ * releases to request. Nothing is sent to Lidarr until the user clicks Send; closing the dialog
+ * aborts any lookup in progress.
+ */
+export const LidarrRequestDialog = ({ songs, open, onClose }: LidarrRequestDialogProps): ReactElement | null =>
+  open ? <LidarrRequestReview songs={songs} onClose={onClose} /> : null
+
+const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 'open'>): ReactElement => {
+  const { showError, showSuccess, showWarning } = useToast()
+  const [settings] = useState(loadLidarrSettings)
+  const [initialSongs] = useState(() => buildSongsToResolve(songs, settings.defaultMode))
+  const [modeOverrides, setModeOverrides] = useState<Map<string, ReleaseMode>>(new Map())
+  const [results, setResults] = useState<ResolveResult[]>([])
+  const [progress, setProgress] = useState(() => ({
+    started: Math.min(RESOLVE_BATCH_SIZE, initialSongs.length),
+    completed: 0,
+  }))
+  const [isResolving, setIsResolving] = useState(initialSongs.length > 0)
+  const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set())
+  const [uncheckedRowIds, setUncheckedRowIds] = useState<Set<string>>(new Set())
+  const [outcomes, setOutcomes] = useState<Map<string, RequestResult>>(new Map())
+  const [isSending, setIsSending] = useState(false)
+  const [options, setOptions] = useState<LidarrOptions | null>(null)
+  const signalRef = useRef<AbortSignal | undefined>(undefined)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    signalRef.current = signal
+
+    fetchLidarrOptions(settings.accessCode).then(
+      (nextOptions) => {
+        if (!signal.aborted) setOptions(nextOptions)
+      },
+      (error: unknown) => {
+        if (!signal.aborted) showError(errorMessage(error, 'Could not load Lidarr profiles'))
+      },
+    )
+
+    const lookUpAll = async (): Promise<void> => {
+      for (const batch of chunk(initialSongs, RESOLVE_BATCH_SIZE)) {
+        if (signal.aborted) return
+        const batchResults = await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
+          failedResults(batch, errorMessage(error, 'Lookup failed')),
+        )
+        if (signal.aborted) return
+        setResults((previous) => [...previous, ...batchResults])
+        setProgress(({ completed }) => ({
+          completed: completed + batch.length,
+          started: Math.min(completed + batch.length + RESOLVE_BATCH_SIZE, initialSongs.length),
+        }))
+      }
+      setIsResolving(false)
+    }
+    void lookUpAll()
+
+    return (): void => controller.abort()
+  }, [initialSongs, settings.accessCode, showError])
+
+  const currentSongs = useMemo(
+    () => initialSongs.map((song) => ({ ...song, mode: modeOverrides.get(song.key) ?? song.mode })),
+    [initialSongs, modeOverrides],
+  )
+  const rows = useMemo(() => groupResolvedSongs(results, currentSongs), [results, currentSongs])
+
+  const outcomeFor = (row: ReviewRow): RequestResult | undefined =>
+    row.foreignAlbumId ? outcomes.get(row.foreignAlbumId) : undefined
+  const isRowChecked = (row: ReviewRow): boolean =>
+    isRowSendable(row, outcomeFor(row)) && !uncheckedRowIds.has(rowId(row))
+  const checkedAlbumIds = rows.filter(isRowChecked).flatMap((row) => (row.foreignAlbumId ? [row.foreignAlbumId] : []))
+
+  const toggleRow = (row: ReviewRow): void =>
+    setUncheckedRowIds((previous) => {
+      const next = new Set(previous)
+      if (!next.delete(rowId(row))) next.add(rowId(row))
+
+      return next
+    })
+
+  const changeRowMode = async (row: ReviewRow, mode: ReleaseMode): Promise<void> => {
+    const signal = signalRef.current
+    const rowKeys = new Set(row.songs.map((song) => song.key))
+    const rowSongs = initialSongs.filter((song) => rowKeys.has(song.key)).map((song) => ({ ...song, mode }))
+
+    setModeOverrides((previous) => new Map([...previous, ...rowSongs.map((song) => [song.key, mode] as const)]))
+    setBusyKeys((previous) => new Set([...previous, ...rowKeys]))
+
+    const replacements: ResolveResult[] = []
+    for (const batch of chunk(rowSongs, RESOLVE_BATCH_SIZE)) {
+      if (signal?.aborted) return
+      replacements.push(
+        ...(await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
+          failedResults(batch, errorMessage(error, 'Lookup failed')),
+        )),
+      )
+    }
+    if (signal?.aborted) return
+
+    setResults((previous) => replaceResults(previous, rowKeys, replacements))
+    setBusyKeys((previous) => new Set([...previous].filter((key) => !rowKeys.has(key))))
+  }
+
+  const send = async (): Promise<void> => {
+    const profiles = getChosenProfiles(settings)
+    if (!profiles) {
+      showError('Choose Lidarr profiles in Settings first')
+      return
+    }
+
+    const signal = signalRef.current
+    setIsSending(true)
+    try {
+      const requestResults = await requestReleases(buildRequestTargets(checkedAlbumIds, profiles), settings.accessCode)
+      const hasFailures = requestResults.some((result) => result.outcome === 'failed')
+      ;(hasFailures ? showWarning : showSuccess)(summariseOutcomes(requestResults))
+      if (!signal?.aborted) {
+        setOutcomes(
+          (previous) => new Map([...previous, ...requestResults.map((result) => [result.foreignAlbumId, result] as const)]),
+        )
+      }
+    } catch (error) {
+      showError(errorMessage(error, 'Could not send to Lidarr'))
+    } finally {
+      if (!signal?.aborted) setIsSending(false)
+    }
+  }
+
+  const total = initialSongs.length
+  const progressPercent = total > 0 ? Math.round((progress.completed / total) * 100) : 100
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lidarr-request-title"
+    >
+      <div className="absolute inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative w-full max-w-4xl mx-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-xl flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 px-6 py-4">
+          <h2 id="lidarr-request-title" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+            Send to Lidarr
+          </h2>
+          <button
+            onClick={onClose}
+            aria-label="Close Lidarr request"
+            className="rounded-md p-1.5 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        {isResolving && (
+          <div className="px-6 pt-4">
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              {`Looking up ${progress.started} of ${total} songs…`}
+            </p>
+            <div
+              role="progressbar"
+              aria-label="Lookup progress"
+              aria-valuemin={0}
+              aria-valuemax={total}
+              aria-valuenow={progress.completed}
+              className="mt-2 h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden"
+            >
+              <div className="h-full bg-blue-500 transition-all" style={{ width: `${progressPercent}%` }} />
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-auto px-6 py-4">
+          <table className="w-full">
+            <thead className="bg-zinc-50 dark:bg-zinc-800/95">
+              <tr className="border-b border-zinc-200 dark:border-zinc-800 text-left text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                <th className="px-3 py-2 w-8">
+                  <span className="sr-only">Request</span>
+                </th>
+                <th className="px-3 py-2">Songs</th>
+                <th className="px-3 py-2">Mode</th>
+                <th className="px-3 py-2">Release</th>
+                <th className="px-3 py-2">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <LidarrRequestRow
+                  key={rowId(row)}
+                  row={row}
+                  isChecked={isRowChecked(row)}
+                  isSendable={isRowSendable(row, outcomeFor(row)) && !isSending}
+                  isBusy={row.songs.some((song) => busyKeys.has(song.key))}
+                  isModeLocked={isResolving || isSending}
+                  showsSinglesWarning={isSinglesWarningNeeded(row, options, settings.metadataProfileId)}
+                  outcome={outcomeFor(row)}
+                  onToggle={() => toggleRow(row)}
+                  onModeChange={(mode) => void changeRowMode(row, mode)}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 border-t border-zinc-200 dark:border-zinc-800 px-6 py-4">
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">{`${checkedAlbumIds.length} selected`}</p>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onClose}
+              className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => void send()}
+              disabled={isResolving || isSending || checkedAlbumIds.length === 0}
+              aria-busy={isSending}
+              className="rounded-lg px-4 py-2 text-sm font-medium bg-blue-500 hover:bg-blue-600 text-white transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Send to Lidarr
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

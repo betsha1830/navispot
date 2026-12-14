@@ -1,0 +1,387 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState, type ReactElement } from 'react'
+import { LidarrRequestDialog } from './LidarrRequestDialog'
+import { saveLidarrSettings, type LidarrSettings } from '@/lib/settings/lidarr-settings'
+import type { Song } from '@/components/Dashboard/SongsPanel'
+import type {
+  LidarrOptions,
+  RequestResult,
+  RequestTarget,
+  ResolvedRelease,
+  ResolveResult,
+  SongToResolve,
+} from '@/lib/lidarr/types'
+
+const toast = vi.hoisted(() => ({
+  showSuccess: vi.fn(),
+  showError: vi.fn(),
+  showInfo: vi.fn(),
+  showWarning: vi.fn(),
+}))
+
+vi.mock('@/components/Toast', () => ({ useToast: () => toast }))
+
+const settings: LidarrSettings = {
+  accessCode: 'secret-code',
+  defaultMode: 'full-release',
+  rootFolderPath: '/music',
+  qualityProfileId: 3,
+  metadataProfileId: 4,
+}
+
+const defaultOptions: LidarrOptions = {
+  rootFolders: [{ path: '/music' }],
+  qualityProfiles: [{ id: 3, name: 'Lossless' }],
+  metadataProfiles: [{ id: 4, name: 'Standard', allowsSinglesAndEps: true }],
+}
+
+const buildSong = (id: string, overrides: Partial<Song> = {}): Song => ({
+  spotifyTrackId: id,
+  title: `Title ${id}`,
+  album: `Album ${id}`,
+  artist: `Artist ${id}`,
+  duration: '3:00',
+  exportStatus: 'failed',
+  ...overrides,
+})
+
+const buildRelease = (key: string, overrides: Partial<ResolvedRelease> = {}): ResolvedRelease => ({
+  foreignAlbumId: `release-${key}`,
+  title: `Release ${key}`,
+  artistName: `Artist ${key}`,
+  foreignArtistId: `artist-${key}`,
+  releaseType: 'Album',
+  year: 2020,
+  ...overrides,
+})
+
+interface FetchStubOptions {
+  release?: (song: SongToResolve) => ResolvedRelease | null
+  resolve?: (songs: SongToResolve[]) => Promise<Response>
+  options?: LidarrOptions
+  request?: (targets: RequestTarget[]) => RequestResult[]
+}
+
+const jsonResponse = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const resolvedResponse = (songs: SongToResolve[], release: (song: SongToResolve) => ResolvedRelease | null): Response =>
+  jsonResponse({
+    results: songs.map(
+      (song): ResolveResult => ({
+        key: song.key,
+        release: release(song),
+        foundBy: 'isrc',
+        fellBackToAlbum: false,
+      }),
+    ),
+  })
+
+const stubFetch = (stub: FetchStubOptions = {}): ReturnType<typeof vi.fn> => {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit): Promise<Response> => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+
+    if (url === '/api/lidarr/options') return jsonResponse(stub.options ?? defaultOptions)
+    if (url === '/api/lidarr/resolve') {
+      return stub.resolve
+        ? stub.resolve(body.songs)
+        : resolvedResponse(body.songs, stub.release ?? ((song) => buildRelease(song.key)))
+    }
+    if (url === '/api/lidarr/request') {
+      return jsonResponse({
+        results:
+          stub.request?.(body.targets) ??
+          body.targets.map((target: RequestTarget): RequestResult => ({
+            foreignAlbumId: target.foreignAlbumId,
+            outcome: 'requested',
+          })),
+      })
+    }
+
+    return jsonResponse({ error: { message: 'Not found' } }, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  return fetchMock
+}
+
+const callsTo = (fetchMock: ReturnType<typeof vi.fn>, url: string): unknown[][] =>
+  fetchMock.mock.calls.filter(([calledUrl]) => calledUrl === url)
+
+const resolveBodies = (fetchMock: ReturnType<typeof vi.fn>): SongToResolve[][] =>
+  callsTo(fetchMock, '/api/lidarr/resolve').map(([, init]) => JSON.parse(String((init as RequestInit).body)).songs)
+
+const renderDialog = (songs: Song[]): ReturnType<typeof render> =>
+  render(<LidarrRequestDialog songs={songs} open onClose={vi.fn()} />)
+
+const ClosableDialog = ({ songs }: { songs: Song[] }): ReactElement => {
+  const [isOpen, setIsOpen] = useState(true)
+
+  return <LidarrRequestDialog songs={songs} open={isOpen} onClose={() => setIsOpen(false)} />
+}
+
+const waitForLookupToFinish = async (): Promise<void> => {
+  await waitFor(() => expect(screen.queryByText(/Looking up/)).toBeNull())
+}
+
+beforeEach(() => {
+  window.localStorage.clear()
+  saveLidarrSettings(settings)
+  Object.values(toast).forEach((spy) => spy.mockReset())
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('LidarrRequestDialog', () => {
+  it('resolves seven songs in two batches of five and two', async () => {
+    const fetchMock = stubFetch()
+
+    renderDialog(['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id)))
+    await waitForLookupToFinish()
+
+    expect(resolveBodies(fetchMock).map((batch) => batch.length)).toEqual([5, 2])
+  })
+
+  it('starts no further batch after the dialog is closed during the first batch', async () => {
+    let finishFirstBatch: (response: Response) => void = () => undefined
+    const fetchMock = stubFetch({
+      resolve: (songs) =>
+        new Promise<Response>((resolve) => {
+          finishFirstBatch = (): void => resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
+        }),
+    })
+    render(<ClosableDialog songs={['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id))} />)
+    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(1))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Lidarr request' }))
+    finishFirstBatch(jsonResponse({ results: [] }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(1)
+  })
+
+  it('shows lookup progress while a batch is in flight', async () => {
+    stubFetch({ resolve: () => new Promise<Response>(() => undefined) })
+
+    renderDialog(['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id)))
+
+    expect(await screen.findByText('Looking up 5 of 7 songs…')).not.toBeNull()
+  })
+
+  it('looks up a track that appears in two playlists only once', async () => {
+    const fetchMock = stubFetch()
+
+    renderDialog([buildSong('1'), buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+
+    expect(resolveBodies(fetchMock)[0].map((song) => song.key)).toEqual(['1', '2'])
+  })
+
+  it('uses the first credited artist when a song has no primary artist', async () => {
+    const fetchMock = stubFetch()
+
+    renderDialog([buildSong('1', { artist: 'Daft Punk, Pharrell Williams' })])
+    await waitForLookupToFinish()
+
+    expect(resolveBodies(fetchMock)[0][0].artist).toBe('Daft Punk')
+  })
+
+  it('sends the primary artist, ISRC and default mode for each song', async () => {
+    const fetchMock = stubFetch()
+
+    renderDialog([buildSong('1', { artist: 'A, B', primaryArtist: 'B', isrc: 'GBAYE0000001' })])
+    await waitForLookupToFinish()
+
+    expect(resolveBodies(fetchMock)[0][0]).toEqual({
+      key: '1',
+      isrc: 'GBAYE0000001',
+      artist: 'B',
+      album: 'Album 1',
+      title: 'Title 1',
+      mode: 'full-release',
+    })
+  })
+
+  it('disables the checkbox of a release that is already monitored', async () => {
+    stubFetch({ release: (song) => buildRelease(song.key, { lidarrAlbumId: 9, monitored: true }) })
+
+    renderDialog([buildSong('1')])
+
+    expect(((await screen.findByRole('checkbox', { name: 'Request Release 1' })) as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('disables the checkbox of a song with no release', async () => {
+    stubFetch({ release: () => null })
+
+    renderDialog([buildSong('1')])
+
+    expect(((await screen.findByRole('checkbox', { name: 'Request Title 1' })) as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('checks every sendable row by default', async () => {
+    stubFetch()
+
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+
+    expect(screen.getAllByRole('checkbox').every((checkbox) => (checkbox as HTMLInputElement).checked)).toBe(true)
+  })
+
+  it('requests nothing until Send is clicked', async () => {
+    const fetchMock = stubFetch()
+
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+
+    expect(callsTo(fetchMock, '/api/lidarr/request')).toHaveLength(0)
+  })
+
+  it('posts only the checked rows with the chosen profiles when Send is clicked', async () => {
+    const fetchMock = stubFetch()
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Request Release 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/request')).toHaveLength(1))
+
+    const [, init] = callsTo(fetchMock, '/api/lidarr/request')[0]
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({
+      targets: [{ foreignAlbumId: 'release-2', rootFolderPath: '/music', qualityProfileId: 3, metadataProfileId: 4 }],
+    })
+  })
+
+  it('disables Send when no row is checked', async () => {
+    stubFetch()
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Request Release 1' }))
+
+    expect((screen.getByRole('button', { name: 'Send to Lidarr' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows each row outcome after sending', async () => {
+    stubFetch({
+      request: () => [
+        { foreignAlbumId: 'release-1', outcome: 'requested' },
+        { foreignAlbumId: 'release-2', outcome: 'failed', message: 'Lidarr refused' },
+      ],
+    })
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+
+    expect(await screen.findByText('Requested')).not.toBeNull()
+    expect(screen.getByText('Failed: Lidarr refused')).not.toBeNull()
+  })
+
+  it('shows one summary toast after sending', async () => {
+    stubFetch({
+      request: () => [
+        { foreignAlbumId: 'release-1', outcome: 'requested' },
+        { foreignAlbumId: 'release-2', outcome: 'already-requested' },
+        { foreignAlbumId: 'release-3', outcome: 'failed' },
+      ],
+    })
+    renderDialog([buildSong('1'), buildSong('2'), buildSong('3')])
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+
+    await waitFor(() =>
+      expect(toast.showWarning).toHaveBeenCalledWith('Requested 1 releases, 1 already requested, 1 failed'),
+    )
+  })
+
+  it('shows an error toast when the request fails', async () => {
+    const fetchMock = stubFetch()
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+    fetchMock.mockImplementation(async () => jsonResponse({ error: { message: 'Lidarr is unreachable' } }, 502))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+
+    await waitFor(() => expect(toast.showError).toHaveBeenCalledWith('Lidarr is unreachable'))
+  })
+
+  it('shows the lookup error on the affected rows', async () => {
+    stubFetch({ resolve: async () => jsonResponse({ error: { message: 'MusicBrainz is down' } }, 502) })
+
+    renderDialog([buildSong('1')])
+
+    expect(await screen.findByText('MusicBrainz is down')).not.toBeNull()
+  })
+
+  it('warns on a single whose metadata profile excludes singles and EPs', async () => {
+    stubFetch({
+      release: (song) => buildRelease(song.key, { releaseType: 'Single' }),
+      options: { ...defaultOptions, metadataProfiles: [{ id: 4, name: 'Albums only', allowsSinglesAndEps: false }] },
+    })
+
+    renderDialog([buildSong('1')])
+
+    expect(
+      await screen.findByLabelText("Lidarr's metadata profile for this artist won't fetch singles or EPs"),
+    ).not.toBeNull()
+  })
+
+  it("uses the artist's own metadata profile for the singles warning", async () => {
+    stubFetch({
+      release: (song) =>
+        buildRelease(song.key, song.key === '1' ? { releaseType: 'Single' } : { releaseType: 'EP', artistMetadataProfileId: 7 }),
+      options: {
+        ...defaultOptions,
+        metadataProfiles: [
+          { id: 4, name: 'Albums only', allowsSinglesAndEps: false },
+          { id: 7, name: 'Everything', allowsSinglesAndEps: true },
+        ],
+      },
+    })
+    renderDialog([buildSong('1'), buildSong('2')])
+    await screen.findByLabelText(/won't fetch singles or EPs/)
+    await waitForLookupToFinish()
+
+    expect(screen.getAllByLabelText(/won't fetch singles or EPs/)).toHaveLength(1)
+  })
+
+  it('does not warn on an album row', async () => {
+    stubFetch({
+      release: (song) => buildRelease(song.key, { releaseType: song.key === '1' ? 'Single' : 'Album' }),
+      options: { ...defaultOptions, metadataProfiles: [{ id: 4, name: 'Albums only', allowsSinglesAndEps: false }] },
+    })
+    renderDialog([buildSong('1'), buildSong('2')])
+    await screen.findByLabelText(/won't fetch singles or EPs/)
+    await waitForLookupToFinish()
+
+    expect(screen.getAllByLabelText(/won't fetch singles or EPs/)).toHaveLength(1)
+  })
+
+  it("re-resolves only the changed row's songs with the new mode", async () => {
+    const fetchMock = stubFetch()
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Mode for Release 2' }), { target: { value: 'single' } })
+    await waitFor(() => expect(resolveBodies(fetchMock)).toHaveLength(2))
+
+    expect(resolveBodies(fetchMock)[1]).toEqual([expect.objectContaining({ key: '2', mode: 'single' })])
+  })
+
+  it("replaces the changed row's release with the re-resolved one", async () => {
+    stubFetch({
+      release: (song) =>
+        song.mode === 'single' ? buildRelease(song.key, { title: 'The Single', foreignAlbumId: 'single-1' }) : buildRelease(song.key),
+    })
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Mode for Release 1' }), { target: { value: 'single' } })
+
+    expect(await screen.findByRole('checkbox', { name: 'Request The Single' })).not.toBeNull()
+  })
+})

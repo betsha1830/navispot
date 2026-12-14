@@ -1,6 +1,10 @@
 "use client"
 
 import React, { useState, useMemo } from "react"
+import { LidarrRequestDialog } from "@/components/LidarrRequest/LidarrRequestDialog"
+import { useLidarrStatus } from "@/components/LidarrRequest/useLidarrStatus"
+import { getChosenProfiles } from "@/components/LidarrRequest/request-helpers"
+import { collectUnmatchedSongs } from "./unmatched-songs"
 
 export interface Song {
   spotifyTrackId: string
@@ -37,6 +41,13 @@ export function SongsPanel({
   statistics,
 }: SongsPanelProps) {
   const [showUnmatchedOnly, setShowUnmatchedOnly] = useState(false)
+  const [isLidarrDialogOpen, setIsLidarrDialogOpen] = useState(false)
+  const { status: lidarrStatus, settings: lidarrSettings } = useLidarrStatus()
+
+  const unmatchedSongs = useMemo(() => collectUnmatchedSongs(playlistGroups), [playlistGroups])
+  const songsForLidarr = useMemo(() => unmatchedSongs.map(({ song }) => song), [unmatchedSongs])
+  const isLidarrAvailable = Boolean(lidarrStatus?.enabled && lidarrStatus.authorised) && unmatchedSongs.length > 0
+  const areLidarrProfilesChosen = getChosenProfiles(lidarrSettings) !== null
 
   const filteredGroups = useMemo(() => {
     if (!showUnmatchedOnly) {
@@ -52,28 +63,6 @@ export function SongsPanel({
   }, [playlistGroups, showUnmatchedOnly])
 
   const handleDownloadUnmatched = () => {
-    const unmatchedSongs: Array<{
-      title: string
-      artist: string
-      album: string
-      duration: string
-      playlistName: string
-    }> = []
-
-    playlistGroups.forEach((group) => {
-      group.songs.forEach((song) => {
-        if (song.exportStatus === "failed") {
-          unmatchedSongs.push({
-            title: song.title,
-            artist: song.artist,
-            album: song.album,
-            duration: song.duration,
-            playlistName: group.playlistName,
-          })
-        }
-      })
-    })
-
     if (unmatchedSongs.length === 0) {
       alert("No unmatched songs to download")
       return
@@ -90,7 +79,13 @@ export function SongsPanel({
         matchRate,
         exportedAt: new Date().toISOString(),
       },
-      songs: unmatchedSongs,
+      songs: unmatchedSongs.map(({ song, playlistName }) => ({
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        duration: song.duration,
+        playlistName,
+      })),
     }
 
     const jsonString = JSON.stringify(exportData, null, 2)
@@ -238,6 +233,19 @@ export function SongsPanel({
               </svg>
               Download
             </button>
+            {isLidarrAvailable && (
+              <button
+                onClick={() => setIsLidarrDialogOpen(true)}
+                disabled={!areLidarrProfilesChosen}
+                title={areLidarrProfilesChosen ? "Request unmatched songs in Lidarr" : "Choose Lidarr profiles in Settings first"}
+                className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5m0 0l-7 7m7-7l7 7" />
+                </svg>
+                Send to Lidarr
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -334,6 +342,11 @@ export function SongsPanel({
           </tbody>
         </table>
       </div>
+      <LidarrRequestDialog
+        songs={songsForLidarr}
+        open={isLidarrDialogOpen}
+        onClose={() => setIsLidarrDialogOpen(false)}
+      />
     </div>
   )
 }
