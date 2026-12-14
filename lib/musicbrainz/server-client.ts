@@ -24,6 +24,8 @@ const MUSICBRAINZ_BASE_URL = 'https://musicbrainz.org/ws/2'
 const REQUEST_TIMEOUT_MS = 10_000
 const RATE_INTERVAL_MS = 1_000
 const DEFAULT_RETRY_AFTER_SECONDS = 1
+const MAXIMUM_RETRY_AFTER_MS = 10_000
+const UNAVAILABLE_MESSAGE = 'MusicBrainz is unavailable'
 const ISRC_PATTERN = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i
 const KNOWN_PRIMARY_TYPES = new Set(['Album', 'Single', 'EP', 'Other'])
 
@@ -73,7 +75,12 @@ const requestWithRetry = async (isrc: string): Promise<Response> => {
     return response
   }
 
-  await sleep(retryAfterMs(response))
+  const waitMs = retryAfterMs(response)
+  if (waitMs > MAXIMUM_RETRY_AFTER_MS) {
+    throw new Error(UNAVAILABLE_MESSAGE)
+  }
+
+  await sleep(waitMs)
 
   return fetchIsrc(isrc)
 }
@@ -92,7 +99,7 @@ export const lookupReleaseGroupsByIsrc = async (isrc: string): Promise<MbRelease
     return []
   }
   if (!response.ok) {
-    throw new Error(response.status === 503 ? 'MusicBrainz is unavailable' : `MusicBrainz responded with status ${response.status}`)
+    throw new Error(response.status === 503 ? UNAVAILABLE_MESSAGE : `MusicBrainz responded with status ${response.status}`)
   }
 
   const body = (await response.json().catch((): never => {

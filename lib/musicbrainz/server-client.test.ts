@@ -174,6 +174,43 @@ describe('musicbrainz server client', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2)
     })
 
+    it('throws without waiting when Retry-After asks for more than ten seconds', async () => {
+      fetchMock.mockResolvedValue(new Response('', { status: 503, headers: { 'Retry-After': '120' } }))
+
+      await expect(client.lookupReleaseGroupsByIsrc('GBAYE0601498')).rejects.toThrow('MusicBrainz is unavailable')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits the full Retry-After when it is exactly ten seconds', async () => {
+      fetchMock
+        .mockResolvedValueOnce(new Response('', { status: 503, headers: { 'Retry-After': '10' } }))
+        .mockResolvedValueOnce(jsonResponse({ recordings: [] }))
+
+      const lookup = client.lookupReleaseGroupsByIsrc('GBAYE0601498')
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      await expect(lookup).resolves.toEqual([])
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('rejects when the request times out', async () => {
+      fetchMock.mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError'))
+
+      await expect(client.lookupReleaseGroupsByIsrc('GBAYE0601498')).rejects.toThrow('The operation timed out.')
+    })
+
+    it('rejects on a network error', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'))
+
+      await expect(client.lookupReleaseGroupsByIsrc('GBAYE0601498')).rejects.toThrow('fetch failed')
+    })
+
+    it('rejects with the status on a 500', async () => {
+      fetchMock.mockResolvedValue(new Response('', { status: 500 }))
+
+      await expect(client.lookupReleaseGroupsByIsrc('GBAYE0601498')).rejects.toThrow('MusicBrainz responded with status 500')
+    })
+
     it('does not call fetch for an invalid ISRC', async () => {
       const groups = await client.lookupReleaseGroupsByIsrc('nope')
 
