@@ -5,10 +5,14 @@ export interface SongIdentity {
   primaryArtist?: string
 }
 
+const normaliseIsrc = (isrc?: string): string | undefined =>
+  isrc?.replace(/[\s-]/g, '').toUpperCase() || undefined
+
 /**
- * Extracts the identifiers a song needs to be resolved to a release.
+ * Extracts the identifiers a song needs to be resolved to a release. The ISRC is uppercased
+ * with hyphens and spaces removed.
  */
 export const songIdentity = (track: SpotifyTrack): SongIdentity => ({
-  isrc: track.external_ids?.isrc,
+  isrc: normaliseIsrc(track.external_ids?.isrc),
   primaryArtist: track.artists?.[0]?.name,
 })
