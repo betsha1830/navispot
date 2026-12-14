@@ -8,6 +8,8 @@ export interface Song {
   album: string
   artist: string
   duration: string
+  isrc?: string
+  primaryArtist?: string
   exportStatus?: "waiting" | "exported" | "failed"
 }
 

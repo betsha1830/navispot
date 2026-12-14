@@ -5,6 +5,7 @@ import { useAuth } from "@/lib/auth/auth-context"
 import { spotifyClient } from "@/lib/spotify/client"
 import { NavidromeApiClient, parseExportMetadata } from "@/lib/navidrome/client"
 import { SpotifyPlaylist, SpotifyTrack } from "@/types/spotify"
+import { songIdentity } from "@/lib/dashboard/song-identity"
 import { PlaylistTable } from "@/components/Dashboard/PlaylistTable"
 import { ExportLayoutManager } from "@/components/Dashboard/ExportLayoutManager"
 import { error as logError } from "@/lib/support/debug-log"
@@ -696,6 +697,7 @@ export function Dashboard() {
 
               const songs: Song[] = tracks.filter((t) => t != null).map((track) => ({
                 spotifyTrackId: getTrackKey(track),
+                ...songIdentity(track),
                 title: track.name,
                 album: track.album?.name || "Unknown",
                 artist:
@@ -1035,6 +1037,7 @@ export function Dashboard() {
           if (songs.length === 0 && "isImported" in item && item.isImported) {
             songs = item.tracks.map((t) => ({
               spotifyTrackId: getTrackKey(t),
+              ...songIdentity(t),
               title: t.name,
               artist: t.artists.map((a) => a.name).join(", "),
               album: t.album.name,
@@ -1836,6 +1839,7 @@ export function Dashboard() {
           if (imported) {
             songs = imported.tracks.map((t) => ({
               spotifyTrackId: getTrackKey(t),
+              ...songIdentity(t),
               title: t.name,
               album: t.album.name,
               artist: t.artists.map((a) => a.name).join(", "),
