@@ -1,0 +1,114 @@
+import type { MbReleaseGroup } from '@/lib/musicbrainz/server-client'
+import {
+  calculateSimilarity,
+  normalizeAlbumName,
+  stripTitleSuffix,
+} from '@/lib/matching/fuzzy'
+import type { LidarrAlbum } from './server-client'
+import type { ReleaseMode, SongToResolve } from './types'
+
+const MINIMUM_SIMILARITY = 0.6
+const SINGLE_LIKE_TYPES = ['single', 'ep']
+
+interface Candidate<T> {
+  source: T
+  title: string
+  type: string
+  date?: string
+}
+
+interface Selection<T> {
+  source: T
+  fellBackToAlbum: boolean
+}
+
+export const normaliseTitle = (title: string): string =>
+  normalizeAlbumName(stripTitleSuffix(title))
+
+const scoreCandidates = <T>(
+  candidates: Candidate<T>[],
+  target: string
+): { candidate: Candidate<T>; score: number }[] =>
+  candidates.map((candidate) => ({
+    candidate,
+    score: calculateSimilarity(normaliseTitle(candidate.title), normaliseTitle(target)),
+  }))
+
+const compareDates = (first?: string, second?: string): number => {
+  if (first === second) return 0
+  if (!first) return 1
+  if (!second) return -1
+  return first < second ? -1 : 1
+}
+
+const pickBest = <T>(
+  candidates: Candidate<T>[],
+  target: string
+): Candidate<T> | null => {
+  const [best] = scoreCandidates(candidates, target).sort(
+    (first, second) =>
+      second.score - first.score || compareDates(first.candidate.date, second.candidate.date)
+  )
+
+  return best && best.score >= MINIMUM_SIMILARITY ? best.candidate : null
+}
+
+const pickFullRelease = <T>(
+  candidates: Candidate<T>[],
+  song: SongToResolve
+): Candidate<T> | null => {
+  const albums = candidates.filter(({ type }) => type.toLowerCase() === 'album')
+
+  return pickBest(albums.length > 0 ? albums : candidates, song.album)
+}
+
+const select = <T>(candidates: Candidate<T>[], song: SongToResolve): Selection<T> | null => {
+  if (song.mode === 'single') {
+    const singles = candidates.filter(({ type }) => SINGLE_LIKE_TYPES.includes(type.toLowerCase()))
+    const single = singles.length > 0 ? pickBest(singles, song.title) : null
+    if (single) return { source: single.source, fellBackToAlbum: false }
+
+    const fallback = singles.length > 0 ? null : pickFullRelease(candidates, song)
+    return fallback ? { source: fallback.source, fellBackToAlbum: true } : null
+  }
+
+  const album = pickFullRelease(candidates, song)
+  return album ? { source: album.source, fellBackToAlbum: false } : null
+}
+
+export const pickReleaseGroup = (
+  groups: MbReleaseGroup[],
+  song: SongToResolve
+): { group: MbReleaseGroup; fellBackToAlbum: boolean } | null => {
+  const selection = select(
+    groups.map((group) => ({
+      source: group,
+      title: group.title,
+      type: group.primaryType ?? 'Other',
+      date: group.firstReleaseDate,
+    })),
+    song
+  )
+
+  return selection && { group: selection.source, fellBackToAlbum: selection.fellBackToAlbum }
+}
+
+export const pickLidarrAlbum = (
+  albums: LidarrAlbum[],
+  song: SongToResolve
+): { album: LidarrAlbum; fellBackToAlbum: boolean } | null => {
+  const selection = select(
+    albums.map((album) => ({
+      source: album,
+      title: album.title,
+      type: album.albumType,
+      date: album.releaseDate,
+    })),
+    song
+  )
+
+  return selection && { album: selection.source, fellBackToAlbum: selection.fellBackToAlbum }
+}
+
+export const buildTextTerm = (song: SongToResolve, mode: ReleaseMode): string =>
+  `${song.artist} ${mode === 'single' ? song.title : song.album}`

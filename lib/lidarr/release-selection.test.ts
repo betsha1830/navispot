@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest'
+import type { LidarrAlbum } from './server-client'
+import type { MbReleaseGroup } from '@/lib/musicbrainz/server-client'
+import type { SongToResolve } from './types'
+import {
+  buildTextTerm,
+  normaliseTitle,
+  pickLidarrAlbum,
+  pickReleaseGroup,
+} from './release-selection'
+
+const buildSong = (overrides: Partial<SongToResolve> = {}): SongToResolve => ({
+  key: 'song-1',
+  artist: 'Daft Punk',
+  album: 'Discovery',
+  title: 'One More Time',
+  mode: 'full-release',
+  ...overrides,
+})
+
+const buildGroup = (overrides: Partial<MbReleaseGroup>): MbReleaseGroup => ({
+  id: 'group-id',
+  title: 'Discovery',
+  primaryType: 'Album',
+  firstReleaseDate: '2001-03-12',
+  ...overrides,
+})
+
+const buildAlbum = (overrides: Partial<LidarrAlbum>): LidarrAlbum => ({
+  title: 'Discovery',
+  foreignAlbumId: 'album-id',
+  albumType: 'Album',
+  releaseDate: '2001-03-12T00:00:00Z',
+  monitored: false,
+  artist: { artistName: 'Daft Punk', foreignArtistId: 'artist-id' } as LidarrAlbum['artist'],
+  ...overrides,
+})
+
+describe('normaliseTitle', () => {
+  it('ignores a remastered year qualifier in brackets', () => {
+    expect(normaliseTitle('Abbey Road (Remastered 2019)')).toBe(normaliseTitle('Abbey Road'))
+  })
+
+  it('ignores a dash-suffixed deluxe edition qualifier', () => {
+    expect(normaliseTitle('OK Computer - Deluxe Edition')).toBe(normaliseTitle('OK Computer'))
+  })
+})
+
+describe('pickReleaseGroup', () => {
+  it('prefers the Album over a Single with the same name in full-release mode', () => {
+    const groups = [
+      buildGroup({ id: 'single', primaryType: 'Single' }),
+      buildGroup({ id: 'album', primaryType: 'Album' }),
+    ]
+
+    const result = pickReleaseGroup(groups, buildSong())
+
+    expect(result?.group.id).toBe('album')
+    expect(result?.fellBackToAlbum).toBe(false)
+  })
+
+  it('picks the earlier of two matching singles in single mode', () => {
+    const groups = [
+      buildGroup({ id: 'later', title: 'One More Time', primaryType: 'Single', firstReleaseDate: '2001-01-01' }),
+      buildGroup({ id: 'earlier', title: 'One More Time', primaryType: 'Single', firstReleaseDate: '2000-11-13' }),
+    ]
+
+    const result = pickReleaseGroup(groups, buildSong({ mode: 'single' }))
+
+    expect(result?.group.id).toBe('earlier')
+  })
+
+  it('falls back to the album when single mode has only an Album', () => {
+    const result = pickReleaseGroup([buildGroup({ id: 'album' })], buildSong({ mode: 'single' }))
+
+    expect(result?.group.id).toBe('album')
+    expect(result?.fellBackToAlbum).toBe(true)
+  })
+
+  it('returns null when nothing is similar enough', () => {
+    const result = pickReleaseGroup([buildGroup({ title: 'Completely Unrelated Zzzz' })], buildSong())
+
+    expect(result).toBeNull()
+  })
+})
+
+describe('pickLidarrAlbum', () => {
+  it('prefers the Album over a Single with the same name in full-release mode', () => {
+    const albums = [
+      buildAlbum({ foreignAlbumId: 'single', albumType: 'Single' }),
+      buildAlbum({ foreignAlbumId: 'album', albumType: 'Album' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong())
+
+    expect(result?.album.foreignAlbumId).toBe('album')
+  })
+
+  it('picks the earlier of a Single and an EP in single mode', () => {
+    const albums = [
+      buildAlbum({ foreignAlbumId: 'ep', title: 'One More Time', albumType: 'EP', releaseDate: '2002-01-01T00:00:00Z' }),
+      buildAlbum({ foreignAlbumId: 'single', title: 'One More Time', albumType: 'Single', releaseDate: '2000-11-13T00:00:00Z' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong({ mode: 'single' }))
+
+    expect(result?.album.foreignAlbumId).toBe('single')
+  })
+
+  it('sorts undated singles after dated ones on ties', () => {
+    const albums = [
+      buildAlbum({ foreignAlbumId: 'undated', title: 'One More Time', albumType: 'Single', releaseDate: undefined }),
+      buildAlbum({ foreignAlbumId: 'dated', title: 'One More Time', albumType: 'Single' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong({ mode: 'single' }))
+
+    expect(result?.album.foreignAlbumId).toBe('dated')
+  })
+
+  it('falls back to the album when single mode has only an Album', () => {
+    const result = pickLidarrAlbum([buildAlbum({})], buildSong({ mode: 'single' }))
+
+    expect(result?.fellBackToAlbum).toBe(true)
+  })
+
+  it('returns null when nothing is similar enough', () => {
+    expect(pickLidarrAlbum([buildAlbum({ title: 'Completely Unrelated Zzzz' })], buildSong())).toBeNull()
+  })
+})
+
+describe('buildTextTerm', () => {
+  it('uses artist and title in single mode', () => {
+    expect(buildTextTerm(buildSong(), 'single')).toBe('Daft Punk One More Time')
+  })
+
+  it('uses artist and album in full-release mode', () => {
+    expect(buildTextTerm(buildSong(), 'full-release')).toBe('Daft Punk Discovery')
+  })
+})
