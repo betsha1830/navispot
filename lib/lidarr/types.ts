@@ -1,3 +1,5 @@
+export const ACCESS_CODE_HEADER = 'X-NaviSpot-Lidarr-Code'
+
 export type ReleaseMode = 'full-release' | 'single'
 
 export type ReleaseType = 'Album' | 'Single' | 'EP' | 'Other'

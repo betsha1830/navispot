@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto'
 
-export const ACCESS_CODE_HEADER = 'X-NaviSpot-Lidarr-Code'
+import { ACCESS_CODE_HEADER } from './types'
+
+export { ACCESS_CODE_HEADER } from './types'
 
 export interface LidarrConfig {
   url: string
