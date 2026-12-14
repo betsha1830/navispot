@@ -372,6 +372,52 @@ describe('LidarrRequestDialog', () => {
     expect(resolveBodies(fetchMock)[1]).toEqual([expect.objectContaining({ key: '2', mode: 'single' })])
   })
 
+  it('excludes a row from Send while its new mode is still being looked up', async () => {
+    let resolveCallCount = 0
+    const fetchMock = stubFetch({
+      resolve: (songs) => {
+        resolveCallCount += 1
+
+        return resolveCallCount === 1
+          ? Promise.resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
+          : new Promise<Response>(() => undefined)
+      },
+    })
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Mode for Release 2' }), { target: { value: 'single' } })
+    await waitFor(() => expect(resolveBodies(fetchMock)).toHaveLength(2))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/request')).toHaveLength(1))
+
+    const [, init] = callsTo(fetchMock, '/api/lidarr/request')[0]
+    expect(JSON.parse(String((init as RequestInit).body)).targets.map((target: RequestTarget) => target.foreignAlbumId)).toEqual([
+      'release-1',
+    ])
+  })
+
+  it('disables the checkbox of a row while its new mode is being looked up', async () => {
+    let resolveCallCount = 0
+    stubFetch({
+      resolve: (songs) => {
+        resolveCallCount += 1
+
+        return resolveCallCount === 1
+          ? Promise.resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
+          : new Promise<Response>(() => undefined)
+      },
+    })
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Mode for Release 1' }), { target: { value: 'single' } })
+
+    await waitFor(() =>
+      expect((screen.getByRole('checkbox', { name: 'Request Release 1' }) as HTMLInputElement).disabled).toBe(true),
+    )
+  })
+
   it("replaces the changed row's release with the re-resolved one", async () => {
     stubFetch({
       release: (song) =>

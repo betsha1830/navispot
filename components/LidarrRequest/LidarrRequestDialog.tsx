@@ -99,8 +99,9 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
 
   const outcomeFor = (row: ReviewRow): RequestResult | undefined =>
     row.foreignAlbumId ? outcomes.get(row.foreignAlbumId) : undefined
-  const isRowChecked = (row: ReviewRow): boolean =>
-    isRowSendable(row, outcomeFor(row)) && !uncheckedRowIds.has(rowId(row))
+  const isRowBusy = (row: ReviewRow): boolean => row.songs.some((song) => busyKeys.has(song.key))
+  const canSendRow = (row: ReviewRow): boolean => isRowSendable(row, outcomeFor(row)) && !isRowBusy(row)
+  const isRowChecked = (row: ReviewRow): boolean => canSendRow(row) && !uncheckedRowIds.has(rowId(row))
   const checkedAlbumIds = rows.filter(isRowChecked).flatMap((row) => (row.foreignAlbumId ? [row.foreignAlbumId] : []))
 
   const toggleRow = (row: ReviewRow): void =>
@@ -223,8 +224,8 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
                   key={rowId(row)}
                   row={row}
                   isChecked={isRowChecked(row)}
-                  isSendable={isRowSendable(row, outcomeFor(row)) && !isSending}
-                  isBusy={row.songs.some((song) => busyKeys.has(song.key))}
+                  isSendable={canSendRow(row) && !isSending}
+                  isBusy={isRowBusy(row)}
                   isModeLocked={isResolving || isSending}
                   showsSinglesWarning={isSinglesWarningNeeded(row, options, settings.metadataProfileId)}
                   outcome={outcomeFor(row)}
