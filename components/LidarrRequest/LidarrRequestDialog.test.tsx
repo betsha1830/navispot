@@ -78,6 +78,13 @@ const resolvedResponse = (songs: SongToResolve[], release: (song: SongToResolve)
     ),
   })
 
+const fallbackResponse = (songs: SongToResolve[]): Response =>
+  jsonResponse({
+    results: songs.map(
+      (song): ResolveResult => ({ key: song.key, release: buildRelease(song.key), foundBy: 'text', fellBackToAlbum: true }),
+    ),
+  })
+
 const stubFetch = (stub: FetchStubOptions = {}): ReturnType<typeof vi.fn> => {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit): Promise<Response> => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
@@ -228,6 +235,42 @@ describe('LidarrRequestDialog', () => {
     await waitForLookupToFinish()
 
     expect(screen.getAllByRole('checkbox').every((checkbox) => (checkbox as HTMLInputElement).checked)).toBe(true)
+  })
+
+  it('shows the release artist in the Release cell', async () => {
+    stubFetch({ release: (song) => buildRelease(song.key, { artistName: 'Daft Punk' }) })
+
+    renderDialog([buildSong('1')])
+
+    expect(await screen.findByText('Daft Punk')).not.toBeNull()
+  })
+
+  it('labels the single mode option "Just this song"', async () => {
+    stubFetch()
+
+    renderDialog([buildSong('1')])
+
+    const modeSelect = await screen.findByRole('combobox', { name: 'Mode for Release 1' })
+    expect([...(modeSelect as HTMLSelectElement).options].map((option) => option.text)).toEqual(['Full release', 'Just this song'])
+  })
+
+  it('leaves a row that fell back to an album unticked by default', async () => {
+    stubFetch({ resolve: async (songs) => fallbackResponse(songs) })
+
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+
+    expect((screen.getByRole('checkbox', { name: 'Request Release 1' }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('lets the user tick a row that fell back to an album', async () => {
+    stubFetch({ resolve: async (songs) => fallbackResponse(songs) })
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Request Release 1' }))
+
+    expect((screen.getByRole('checkbox', { name: 'Request Release 1' }) as HTMLInputElement).checked).toBe(true)
   })
 
   it('requests nothing until Send is clicked', async () => {
