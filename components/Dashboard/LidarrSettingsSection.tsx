@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react"
 import { fetchLidarrOptions } from "@/lib/lidarr/client"
 import type { LidarrOptions, ReleaseMode } from "@/lib/lidarr/types"
 import {
+  loadLidarrSettings,
   saveLidarrSettings,
   type LidarrSettings,
 } from "@/lib/settings/lidarr-settings"
@@ -11,7 +12,6 @@ import {
 interface LidarrSettingsSectionProps {
   settings: LidarrSettings
   isAuthorised: boolean
-  onAccessCodeSaved: () => void
 }
 
 type OptionsOutcome =
@@ -39,7 +39,6 @@ const labelClassName =
 export function LidarrSettingsSection({
   settings,
   isAuthorised,
-  onAccessCodeSaved,
 }: LidarrSettingsSectionProps): React.ReactElement {
   const [accessCodeInput, setAccessCodeInput] = useState(settings.accessCode)
   const [optionsResult, setOptionsResult] = useState<OptionsResult | null>(
@@ -78,13 +77,11 @@ export function LidarrSettingsSection({
     }
   }, [isAuthorised, settings.accessCode])
 
-  const handleSaveAccessCode = (): void => {
-    saveLidarrSettings({ ...settings, accessCode: accessCodeInput })
-    onAccessCodeSaved()
-  }
-
   const updateSettings = (changes: Partial<LidarrSettings>): void =>
-    saveLidarrSettings({ ...settings, ...changes })
+    saveLidarrSettings({ ...loadLidarrSettings(), ...changes })
+
+  const handleSaveAccessCode = (): void =>
+    updateSettings({ accessCode: accessCodeInput })
 
   const hasSavedCode = settings.accessCode.trim() !== ""
 

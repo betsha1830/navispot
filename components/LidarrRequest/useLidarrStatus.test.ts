@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { useLidarrStatus } from './useLidarrStatus'
-import { saveLidarrSettings } from '@/lib/settings/lidarr-settings'
+import { LIDARR_SETTINGS_CHANGED_EVENT, saveLidarrSettings } from '@/lib/settings/lidarr-settings'
 import type { LidarrStatus } from '@/lib/lidarr/types'
 
 const stubStatus = (status: LidarrStatus): ReturnType<typeof vi.fn> => {
@@ -14,6 +14,18 @@ const stubStatus = (status: LidarrStatus): ReturnType<typeof vi.fn> => {
   return fetchMock
 }
 
+const statusResponse = (status: LidarrStatus): Response =>
+  new Response(JSON.stringify(status), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+const deferred = (): { promise: Promise<Response>; resolve: (response: Response) => void } => {
+  let resolve: (response: Response) => void = () => undefined
+  const promise = new Promise<Response>((settle) => {
+    resolve = settle
+  })
+
+  return { promise, resolve }
+}
+
 const sentAccessCodes = (fetchMock: ReturnType<typeof vi.fn>): string[] =>
   fetchMock.mock.calls.map(([, init]) => (init as RequestInit & { headers: Record<string, string> }).headers['X-NaviSpot-Lidarr-Code'])
 
@@ -23,6 +35,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 describe('useLidarrStatus', () => {
@@ -64,15 +77,72 @@ describe('useLidarrStatus', () => {
     await waitFor(() => expect(sentAccessCodes(fetchMock)).toEqual(['', 'new-code']))
   })
 
-  it('stops listening for settings changes after unmount', async () => {
-    const fetchMock = stubStatus({ enabled: true, authorised: true })
+  it('removes its settings listener on unmount', async () => {
+    stubStatus({ enabled: true, authorised: true })
+    const addListener = vi.spyOn(window, 'addEventListener')
+    const removeListener = vi.spyOn(window, 'removeEventListener')
     const { unmount } = renderHook(() => useLidarrStatus())
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const [, addedHandler] = addListener.mock.calls.find(([type]) => type === LIDARR_SETTINGS_CHANGED_EVENT) ?? []
+
     unmount()
 
-    saveLidarrSettings({ accessCode: 'new-code', defaultMode: 'full-release' })
+    expect(removeListener).toHaveBeenCalledWith(LIDARR_SETTINGS_CHANGED_EVENT, addedHandler)
+  })
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+  it('returns new settings as soon as they are saved, before the status check finishes', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(statusResponse({ enabled: true, authorised: true }))
+      .mockReturnValue(new Promise<Response>(() => undefined))
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useLidarrStatus())
+    await waitFor(() => expect(result.current.status).not.toBeNull())
+
+    act(() => saveLidarrSettings({ accessCode: '', defaultMode: 'single', qualityProfileId: 3 }))
+
+    expect(result.current.settings).toEqual({ accessCode: '', defaultMode: 'single', qualityProfileId: 3 })
+  })
+
+  it('keeps the last known status when a later status check fails', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(statusResponse({ enabled: true, authorised: true }))
+      .mockRejectedValue(new Error('offline'))
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useLidarrStatus())
+    await waitFor(() => expect(result.current.status).not.toBeNull())
+
+    act(() => saveLidarrSettings({ accessCode: 'new-code', defaultMode: 'full-release' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+
+    expect(result.current.status).toEqual({ enabled: true, authorised: true })
+  })
+
+  it('ignores a status response that arrives after a newer check', async () => {
+    const firstCheck = deferred()
+    const fetchMock = vi
+      .fn()
+      .mockReturnValueOnce(firstCheck.promise)
+      .mockResolvedValueOnce(statusResponse({ enabled: true, authorised: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useLidarrStatus())
+    act(() => saveLidarrSettings({ accessCode: 'new-code', defaultMode: 'full-release' }))
+    await waitFor(() => expect(result.current.status).toEqual({ enabled: true, authorised: true }))
+
+    await act(async () => firstCheck.resolve(statusResponse({ enabled: true, authorised: false })))
+
+    expect(result.current.status).toEqual({ enabled: true, authorised: true })
+  })
+
+  it('ignores a status response that arrives after unmount', async () => {
+    const check = deferred()
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(check.promise))
+    const { result, unmount } = renderHook(() => useLidarrStatus())
+    unmount()
+
+    await act(async () => check.resolve(statusResponse({ enabled: true, authorised: true })))
+
+    expect(result.current.status).toBeNull()
   })
 
   it('reports no status when the status check fails', async () => {

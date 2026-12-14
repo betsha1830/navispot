@@ -50,11 +50,7 @@ export function SettingsModal({
   const [selectedSection, setActiveSection] = useState<SettingsSection>("data")
   const [showConfirm, setShowConfirm] = useState(false)
   const [status, setStatus] = useState<ActionStatus>({ kind: "idle" })
-  const {
-    status: lidarrStatus,
-    settings: lidarrSettings,
-    refresh: refreshLidarrStatus,
-  } = useLidarrStatus()
+  const { status: lidarrStatus, settings: lidarrSettings } = useLidarrStatus()
   const isLidarrEnabled = lidarrStatus?.enabled === true
   const activeSection: SettingsSection =
     selectedSection === "lidarr" && !isLidarrEnabled ? "data" : selectedSection
@@ -519,7 +515,6 @@ export function SettingsModal({
               <LidarrSettingsSection
                 settings={lidarrSettings}
                 isAuthorised={lidarrStatus?.authorised === true}
-                onAccessCodeSaved={refreshLidarrStatus}
               />
             )}
           </div>

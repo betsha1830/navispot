@@ -15,8 +15,9 @@ export interface LidarrStatusState {
 
 /**
  * Loads the saved Lidarr settings and checks the integration's status with their access code.
- * Rechecks whenever the settings are saved or `refresh` is called; `status` is null until the
- * check succeeds, and stays null if it fails.
+ * Saved settings are returned as soon as they change, and the status is rechecked whenever the
+ * settings are saved or `refresh` is called. `status` is null until a check succeeds; a later
+ * failed check keeps the last known status.
  */
 export const useLidarrStatus = (): LidarrStatusState => {
   const [settings, setSettings] = useState<LidarrSettings>(loadLidarrSettings)
@@ -27,18 +28,13 @@ export const useLidarrStatus = (): LidarrStatusState => {
 
   useEffect(() => {
     let isCurrent = true
-    const savedSettings = loadLidarrSettings()
 
-    fetchLidarrStatus(savedSettings.accessCode)
-      .then(
-        (nextStatus): LidarrStatus | null => nextStatus,
-        (): LidarrStatus | null => null,
-      )
-      .then((nextStatus) => {
-        if (!isCurrent) return
-        setSettings(savedSettings)
-        setStatus(nextStatus)
-      })
+    fetchLidarrStatus(loadLidarrSettings().accessCode).then(
+      (nextStatus): void => {
+        if (isCurrent) setStatus(nextStatus)
+      },
+      (): void => undefined,
+    )
 
     return (): void => {
       isCurrent = false
@@ -46,9 +42,13 @@ export const useLidarrStatus = (): LidarrStatusState => {
   }, [checkCount])
 
   useEffect(() => {
-    window.addEventListener(LIDARR_SETTINGS_CHANGED_EVENT, refresh)
+    const handleSettingsChanged = (): void => {
+      setSettings(loadLidarrSettings())
+      refresh()
+    }
+    window.addEventListener(LIDARR_SETTINGS_CHANGED_EVENT, handleSettingsChanged)
 
-    return (): void => window.removeEventListener(LIDARR_SETTINGS_CHANGED_EVENT, refresh)
+    return (): void => window.removeEventListener(LIDARR_SETTINGS_CHANGED_EVENT, handleSettingsChanged)
   }, [refresh])
 
   return { status, settings, refresh }

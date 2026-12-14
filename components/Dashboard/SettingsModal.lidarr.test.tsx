@@ -31,6 +31,21 @@ const stubFetch = (status: LidarrStatus, optionsResponse: () => Response = () =>
   )
 }
 
+const stubStatusSequence = (firstStatus: LidarrStatus, laterStatus: () => Promise<Response>): void => {
+  let statusCallCount = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string): Promise<Response> => {
+      if (url === '/api/lidarr/status') {
+        statusCallCount += 1
+        return statusCallCount === 1 ? jsonResponse(firstStatus) : laterStatus()
+      }
+      if (url === '/api/lidarr/options') return jsonResponse(options)
+      return jsonResponse({ error: { message: 'Not found' } }, 404)
+    }),
+  )
+}
+
 const renderModal = (): ReturnType<typeof render> =>
   render(
     <SettingsModal
@@ -161,6 +176,53 @@ describe('SettingsModal Lidarr section', () => {
     fireEvent.click(await screen.findByLabelText('Just this song'))
 
     expect(loadLidarrSettings().defaultMode).toBe('single')
+  })
+
+  it('keeps two dropdown choices made while the status check is pending', async () => {
+    saveLidarrSettings({ accessCode: 'good', defaultMode: 'full-release' })
+    stubStatusSequence({ enabled: true, authorised: true }, () => new Promise<Response>(() => undefined))
+    renderModal()
+    await openLidarrTab()
+    await screen.findByRole('option', { name: 'Lossless' })
+
+    fireEvent.change(screen.getByLabelText('Quality profile'), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText('Metadata profile'), { target: { value: '5' } })
+
+    expect(loadLidarrSettings()).toEqual({
+      accessCode: 'good',
+      defaultMode: 'full-release',
+      qualityProfileId: 3,
+      metadataProfileId: 5,
+    })
+    expect((screen.getByLabelText('Quality profile') as HTMLSelectElement).value).toBe('3')
+    expect((screen.getByLabelText('Metadata profile') as HTMLSelectElement).value).toBe('5')
+  })
+
+  it('keeps the Lidarr tab open when a later status check fails', async () => {
+    saveLidarrSettings({ accessCode: 'good', defaultMode: 'full-release' })
+    stubStatusSequence({ enabled: true, authorised: true }, async () => {
+      throw new Error('offline')
+    })
+    renderModal()
+    await openLidarrTab()
+    await screen.findByRole('option', { name: 'Lossless' })
+
+    fireEvent.change(screen.getByLabelText('Quality profile'), { target: { value: '3' } })
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/lidarr/status')).toHaveLength(2))
+
+    expect(screen.getByRole('tab', { name: 'Lidarr' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('falls back to the Data section when the integration becomes disabled on the Lidarr tab', async () => {
+    saveLidarrSettings({ accessCode: 'good', defaultMode: 'full-release' })
+    stubStatusSequence({ enabled: true, authorised: true }, async () => jsonResponse({ enabled: false, authorised: false }))
+    renderModal()
+    await openLidarrTab()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Lidarr' })).toBeNull())
+    expect(screen.getByRole('tab', { name: 'Data' }).getAttribute('aria-selected')).toBe('true')
   })
 
   it('shows the error inline when options fail to load', async () => {
