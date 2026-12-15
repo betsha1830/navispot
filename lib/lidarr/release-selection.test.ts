@@ -167,6 +167,50 @@ describe('pickLidarrAlbum', () => {
     expect(pickLidarrAlbum(albums, buildSong({ album: 'Home' }))).toBeNull()
   })
 
+  it('prefers an album already in Lidarr over an earlier one that is not in full-release mode', () => {
+    const albums = [
+      buildAlbum({ foreignAlbumId: 'earlier', releaseDate: '2001-03-12T00:00:00Z' }),
+      buildAlbum({ id: 12, foreignAlbumId: 'in-library', releaseDate: '2005-01-01T00:00:00Z' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong())
+
+    expect(result?.album.foreignAlbumId).toBe('in-library')
+  })
+
+  it('prefers a single already in Lidarr over an earlier one that is not in single mode', () => {
+    const albums = [
+      buildAlbum({ foreignAlbumId: 'earlier', title: 'One More Time', albumType: 'Single', releaseDate: '2000-11-13T00:00:00Z' }),
+      buildAlbum({ id: 4, foreignAlbumId: 'in-library', title: 'One More Time', albumType: 'EP', releaseDate: '2002-01-01T00:00:00Z' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong({ mode: 'single' }))
+
+    expect(result?.album.foreignAlbumId).toBe('in-library')
+  })
+
+  it('prefers a closely matching album already in Lidarr over an exact match that is not', () => {
+    const albums = [
+      buildAlbum({ foreignAlbumId: 'exact' }),
+      buildAlbum({ id: 7, foreignAlbumId: 'in-library', title: 'Discoveries' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong())
+
+    expect(result?.album.foreignAlbumId).toBe('in-library')
+  })
+
+  it('ignores an album already in Lidarr that is not similar enough', () => {
+    const albums = [
+      buildAlbum({ foreignAlbumId: 'exact' }),
+      buildAlbum({ id: 7, foreignAlbumId: 'in-library', title: 'Homework' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong())
+
+    expect(result?.album.foreignAlbumId).toBe('exact')
+  })
+
   it('matches the artist ignoring a featured artist suffix', () => {
     const albums = [
       buildAlbum({ title: 'Home', artist: { artistName: 'Daft Punk feat. Pharrell', foreignArtistId: 'artist-id' } }),

@@ -16,6 +16,7 @@ interface Candidate<T> {
   title: string
   type: string
   date?: string
+  inLibrary?: boolean
 }
 
 interface Selection<T> {
@@ -49,12 +50,16 @@ const pickBest = <T>(
   candidates: Candidate<T>[],
   target: string
 ): Candidate<T> | null => {
-  const [best] = scoreCandidates(candidates, target).sort(
-    (first, second) =>
-      second.score - first.score || compareDates(first.candidate.date, second.candidate.date)
-  )
+  const [best] = scoreCandidates(candidates, target)
+    .filter(({ score }) => score >= MINIMUM_SIMILARITY)
+    .sort(
+      (first, second) =>
+        Number(second.candidate.inLibrary ?? false) - Number(first.candidate.inLibrary ?? false) ||
+        second.score - first.score ||
+        compareDates(first.candidate.date, second.candidate.date)
+    )
 
-  return best && best.score >= MINIMUM_SIMILARITY ? best.candidate : null
+  return best?.candidate ?? null
 }
 
 const pickFullRelease = <T>(
@@ -107,6 +112,7 @@ export const pickLidarrAlbum = (
       title: album.title,
       type: album.albumType,
       date: album.releaseDate,
+      inLibrary: album.id !== undefined,
     })),
     song
   )
