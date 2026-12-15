@@ -9,6 +9,12 @@ import type { LidarrAlbum } from './server-client'
 import type { ReleaseMode, SongToResolve } from './types'
 
 const MINIMUM_SIMILARITY = 0.6
+const BRACKETED_FEATURE_PATTERN = /\s*[([]\s*(?:feat\.?|ft\.?|featuring)\s[^)\]]*[)\]]/gi
+const TRAILING_FEATURE_PATTERN = /\s+(?:feat\.?|ft\.?|featuring)\s.*$/i
+const BRACKETED_VERSION_PATTERN =
+  /\s*[([][^)\]]*\b(?:remix|mix|edit|vip|remaster(?:ed)?|version|live|bootleg|rework|extended)\b[^)\]]*[)\]]/gi
+const DASHED_VERSION_PATTERN =
+  /\s+[-–—]\s+[^-–—]*\b(?:remix|mix|edit|vip|remaster(?:ed)?|version|live|bootleg|rework|extended)\b[^-–—]*$/i
 const SINGLE_LIKE_TYPES = ['single', 'ep']
 
 interface Candidate<T> {
@@ -26,6 +32,19 @@ interface Selection<T> {
 
 export const normaliseTitle = (title: string): string =>
   normalizeAlbumName(stripTitleSuffix(title))
+
+/**
+ * Cleans a song title for use as a search term only: drops featured artists and remix, edit,
+ * VIP or remaster suffixes, but keeps any other bracketed or dashed part of the title.
+ */
+export const cleanSearchTitle = (title: string): string =>
+  title
+    .replace(BRACKETED_FEATURE_PATTERN, '')
+    .replace(BRACKETED_VERSION_PATTERN, '')
+    .replace(TRAILING_FEATURE_PATTERN, '')
+    .replace(DASHED_VERSION_PATTERN, '')
+    .replace(/\s+/g, ' ')
+    .trim()
 
 const scoreCandidates = <T>(
   candidates: Candidate<T>[],

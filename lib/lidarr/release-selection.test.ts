@@ -4,6 +4,7 @@ import type { MbReleaseGroup } from '@/lib/musicbrainz/server-client'
 import type { SongToResolve } from './types'
 import {
   buildTextTerm,
+  cleanSearchTitle,
   normaliseTitle,
   pickLidarrAlbum,
   pickReleaseGroup,
@@ -227,5 +228,39 @@ describe('buildTextTerm', () => {
 
   it('uses artist and album in full-release mode', () => {
     expect(buildTextTerm(buildSong(), 'full-release')).toBe('Daft Punk Discovery')
+  })
+})
+
+describe('cleanSearchTitle', () => {
+  it('drops a bracketed featured artist', () => {
+    expect(cleanSearchTitle('Centipede (feat. Example)')).toBe('Centipede')
+  })
+
+  it('drops a square-bracketed featured artist', () => {
+    expect(cleanSearchTitle('Centipede [ft. Example]')).toBe('Centipede')
+  })
+
+  it('drops a trailing unbracketed featured artist', () => {
+    expect(cleanSearchTitle('Without U ft. Example & Other')).toBe('Without U')
+  })
+
+  it('drops a dash-suffixed remix', () => {
+    expect(cleanSearchTitle('Flex - Example VIP Remix')).toBe('Flex')
+  })
+
+  it('drops a dash-suffixed remaster', () => {
+    expect(cleanSearchTitle('Help! - Remastered 2009')).toBe('Help!')
+  })
+
+  it('drops a bracketed edit', () => {
+    expect(cleanSearchTitle('Bangarang [Radio Edit]')).toBe('Bangarang')
+  })
+
+  it('keeps a bracketed subtitle that is not a version', () => {
+    expect(cleanSearchTitle('First of the Year (Equinox)')).toBe('First of the Year (Equinox)')
+  })
+
+  it('keeps a dash that is part of the title', () => {
+    expect(cleanSearchTitle('Ruffneck - Flex')).toBe('Ruffneck - Flex')
   })
 })
