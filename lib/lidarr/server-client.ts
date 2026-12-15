@@ -56,6 +56,11 @@ interface LidarrMetadataProfile {
 }
 
 const REQUEST_TIMEOUT_MS = 10_000
+const TRANSIENT_RETRY_DELAYS_MS = [1_000, 2_000]
+const TRANSIENT_STATUSES = new Set([502, 503, 504])
+
+const sleep = (durationMs: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, durationMs))
 
 const SINGLE_AND_EP_TYPES = new Set(['Single', 'EP'])
 
@@ -74,7 +79,28 @@ const allowsSinglesAndEps = (profile: LidarrMetadataProfile): boolean =>
     (item) => item.allowed && SINGLE_AND_EP_TYPES.has(item.albumType?.name ?? ''),
   )
 
-export const createLidarrClient = (config: { url: string; apiKey: string }): LidarrClient => {
+const isTransient = (error: unknown): boolean =>
+  error instanceof LidarrError && error.status !== undefined && TRANSIENT_STATUSES.has(error.status)
+
+const withTransientRetries = async <T>(attempt: () => Promise<T>, delay: (durationMs: number) => Promise<void>): Promise<T> => {
+  for (const delayMs of TRANSIENT_RETRY_DELAYS_MS) {
+    try {
+      return await attempt()
+    } catch (error) {
+      if (!isTransient(error)) {
+        throw error
+      }
+      await delay(delayMs)
+    }
+  }
+
+  return attempt()
+}
+
+export const createLidarrClient = (
+  config: { url: string; apiKey: string },
+  { delay = sleep }: { delay?: (durationMs: number) => Promise<void> } = {},
+): LidarrClient => {
   const send = async (path: string, init: { method?: string; body?: unknown } = {}): Promise<Response> => {
     const response = await fetch(`${config.url}/api/v1${path}`, {
       method: init.method ?? 'GET',
@@ -131,7 +157,7 @@ export const createLidarrClient = (config: { url: string; apiKey: string }): Lid
     },
 
     lookupAlbums: (term: string): Promise<LidarrAlbum[]> =>
-      getJson<LidarrAlbum[]>(`/album/lookup?term=${encodeURIComponent(term)}`),
+      withTransientRetries(() => getJson<LidarrAlbum[]>(`/album/lookup?term=${encodeURIComponent(term)}`), delay),
 
     addAlbum: async (album: LidarrAlbum, target: RequestTarget): Promise<void> => {
       await send('/album', {

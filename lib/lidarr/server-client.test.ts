@@ -156,6 +156,93 @@ describe('createLidarrClient', () => {
     expect(error).toMatchObject({ kind: 'unreachable' })
   })
 
+  describe('transient lookup errors', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('retries an album lookup after a 503 and returns the albums', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({}, 503)).mockResolvedValueOnce(jsonResponse([album]))
+
+      const lookup = client().lookupAlbums('lidarr:album-mbid')
+      await vi.advanceTimersByTimeAsync(1000)
+
+      await expect(lookup).resolves.toEqual([album])
+    })
+
+    it('waits one second and then two seconds between lookup retries', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({}, 502))
+
+      const lookup = captureRejection(client().lookupAlbums('lidarr:album-mbid'))
+      const callsAt = [fetchMock.mock.calls.length]
+      await vi.advanceTimersByTimeAsync(999)
+      callsAt.push(fetchMock.mock.calls.length)
+      await vi.advanceTimersByTimeAsync(1)
+      callsAt.push(fetchMock.mock.calls.length)
+      await vi.advanceTimersByTimeAsync(1999)
+      callsAt.push(fetchMock.mock.calls.length)
+      await vi.advanceTimersByTimeAsync(1)
+      callsAt.push(fetchMock.mock.calls.length)
+      await lookup
+
+      expect(callsAt).toEqual([1, 1, 2, 2, 3])
+    })
+
+    it('rejects as bad-response after three 503 lookups', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({}, 503))
+
+      const lookup = captureRejection(client().lookupAlbums('lidarr:album-mbid'))
+      await vi.advanceTimersByTimeAsync(3000)
+      const error = await lookup
+
+      expect(error).toMatchObject({ kind: 'bad-response', status: 503 })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('retries a 504 lookup', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({}, 504)).mockResolvedValueOnce(jsonResponse([]))
+
+      const lookup = client().lookupAlbums('lidarr:album-mbid')
+      await vi.advanceTimersByTimeAsync(1000)
+
+      await expect(lookup).resolves.toEqual([])
+    })
+
+    it('does not retry a 404 lookup', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({}, 404))
+
+      const error = await captureRejection(client().lookupAlbums('lidarr:album-mbid'))
+
+      expect(error).toMatchObject({ kind: 'not-found' })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not retry adding an album after a 503', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({}, 503))
+
+      const adding = captureRejection(client().addAlbum(album, target))
+      await vi.advanceTimersByTimeAsync(3000)
+      await adding
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('gives each lookup attempt its own timeout signal', async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, 'timeout')
+      fetchMock.mockResolvedValueOnce(jsonResponse({}, 503)).mockResolvedValueOnce(jsonResponse([]))
+
+      const lookup = client().lookupAlbums('lidarr:album-mbid')
+      await vi.advanceTimersByTimeAsync(1000)
+      await lookup
+
+      expect(fetchMock.mock.calls.map(([, init]) => init?.signal)).toEqual(timeoutSpy.mock.results.slice(-2).map(({ value }) => value))
+    })
+  })
+
   it('maps metadata profiles to whether they allow singles and EPs', async () => {
     fetchMock.mockImplementation(async (input) => {
       const path = String(input)
