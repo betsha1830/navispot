@@ -128,6 +128,9 @@ const ClosableDialog = ({ songs }: { songs: Song[] }): ReactElement => {
   return <LidarrRequestDialog songs={songs} open={isOpen} onClose={() => setIsOpen(false)} />
 }
 
+const checkboxLabels = (): (string | null)[] =>
+  screen.getAllByRole('checkbox').map((checkbox) => checkbox.getAttribute('aria-label'))
+
 const waitForLookupToFinish = async (): Promise<void> => {
   await waitFor(() => expect(screen.queryByText(/Looking up/)).toBeNull())
 }
@@ -178,6 +181,57 @@ describe('LidarrRequestDialog', () => {
     expect(await screen.findByText('Looking up 5 of 7 songs…')).not.toBeNull()
   })
 
+  it('shows a looking-up row for every song before any lookup returns', async () => {
+    stubFetch({ resolve: () => new Promise<Response>(() => undefined) })
+
+    renderDialog(['1', '2', '3'].map((id) => buildSong(id)))
+
+    expect(await screen.findAllByText('Looking up…')).toHaveLength(3)
+  })
+
+  it('disables the checkbox of a row that is still being looked up', async () => {
+    stubFetch({ resolve: () => new Promise<Response>(() => undefined) })
+
+    renderDialog([buildSong('1')])
+
+    expect(((await screen.findByRole('checkbox', { name: 'Request Title 1' })) as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('fills rows in place in song order as batches return', async () => {
+    let resolveCallCount = 0
+    stubFetch({
+      resolve: (songs) => {
+        resolveCallCount += 1
+
+        return resolveCallCount === 1
+          ? Promise.resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
+          : new Promise<Response>(() => undefined)
+      },
+    })
+
+    renderDialog(['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id)))
+    await screen.findByRole('checkbox', { name: 'Request Release 5' })
+
+    expect(checkboxLabels()).toEqual([
+      'Request Release 1',
+      'Request Release 2',
+      'Request Release 3',
+      'Request Release 4',
+      'Request Release 5',
+      'Request Title 6',
+      'Request Title 7',
+    ])
+  })
+
+  it('shows songs sharing a release as one row at the first song position', async () => {
+    stubFetch({ release: (song) => buildRelease(song.key === '3' ? '1' : song.key) })
+
+    renderDialog(['1', '2', '3'].map((id) => buildSong(id)))
+    await waitForLookupToFinish()
+
+    expect(checkboxLabels()).toEqual(['Request Release 1', 'Request Release 2'])
+  })
+
   it('looks up a track that appears in two playlists only once', async () => {
     const fetchMock = stubFetch()
 
@@ -224,6 +278,7 @@ describe('LidarrRequestDialog', () => {
     stubFetch({ release: () => null })
 
     renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
 
     expect(((await screen.findByRole('checkbox', { name: 'Request Title 1' })) as HTMLInputElement).disabled).toBe(true)
   })

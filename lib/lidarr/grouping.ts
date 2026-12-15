@@ -8,22 +8,37 @@ export interface ReviewRow {
   foundBy: 'isrc' | 'text' | null
   fellBackToAlbum: boolean
   error?: string
+  isPending?: boolean
 }
 
 /**
- * Groups resolved songs by release, preserving order of first appearance.
- * Songs without a release are never merged.
+ * Builds one row per song in song order, merging songs that share a release into the row of
+ * the first of them. A song without a result yet gets a pending row; songs without a release
+ * are never merged.
  */
 export const groupResolvedSongs = (results: ResolveResult[], songs: SongToResolve[]): ReviewRow[] => {
-  const songsByKey = new Map(songs.map((song) => [song.key, song]))
+  const resultsByKey = new Map(results.map((result) => [result.key, result]))
   const rows: ReviewRow[] = []
   const rowsByAlbumId = new Map<string, ReviewRow>()
 
-  for (const result of results) {
-    const song = songsByKey.get(result.key)
-    const entry = { key: result.key, title: song?.title ?? '' }
-    const existing = result.release ? rowsByAlbumId.get(result.release.foreignAlbumId) : undefined
+  for (const song of songs) {
+    const entry = { key: song.key, title: song.title }
+    const result = resultsByKey.get(song.key)
 
+    if (!result) {
+      rows.push({
+        foreignAlbumId: null,
+        release: null,
+        songs: [entry],
+        mode: song.mode,
+        foundBy: null,
+        fellBackToAlbum: false,
+        isPending: true,
+      })
+      continue
+    }
+
+    const existing = result.release ? rowsByAlbumId.get(result.release.foreignAlbumId) : undefined
     if (existing) {
       existing.songs.push(entry)
       continue
@@ -33,7 +48,7 @@ export const groupResolvedSongs = (results: ResolveResult[], songs: SongToResolv
       foreignAlbumId: result.release?.foreignAlbumId ?? null,
       release: result.release,
       songs: [entry],
-      mode: song?.mode ?? 'full-release',
+      mode: song.mode,
       foundBy: result.foundBy,
       fellBackToAlbum: result.fellBackToAlbum,
       ...(result.error !== undefined && { error: result.error }),

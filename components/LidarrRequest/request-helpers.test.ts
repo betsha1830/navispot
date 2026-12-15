@@ -4,7 +4,6 @@ import {
   chunk,
   getChosenProfiles,
   isRowSendable,
-  replaceResults,
   summariseOutcomes,
 } from './request-helpers'
 import type { ReviewRow } from '@/lib/lidarr/grouping'
@@ -33,16 +32,6 @@ const profiles = { rootFolderPath: '/music', qualityProfileId: 3, metadataProfil
 describe('request helpers', () => {
   it('splits items into batches of the given size', () => {
     expect(chunk([1, 2, 3, 4, 5, 6, 7], 5)).toEqual([[1, 2, 3, 4, 5], [6, 7]])
-  })
-
-  it('puts replacement results where the first replaced result was', () => {
-    const replaced = replaceResults(
-      [buildResult('a'), buildResult('b'), buildResult('c'), buildResult('d')],
-      new Set(['b', 'd']),
-      [buildResult('x')],
-    )
-
-    expect(replaced.map(({ key }) => key)).toEqual(['a', 'x', 'c'])
   })
 
   it('does not treat a row already requested as sendable', () => {

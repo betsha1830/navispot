@@ -57,4 +57,36 @@ describe('groupResolvedSongs', () => {
 
     expect(rows[0].mode).toBe('single')
   })
+
+  it('adds a pending row for a song that has no result yet', () => {
+    const rows = groupResolvedSongs([buildResult('a', buildRelease('r1'))], [buildSong('a'), buildSong('b')])
+
+    expect(rows[1]).toEqual({
+      foreignAlbumId: null,
+      release: null,
+      songs: [{ key: 'b', title: 'Title b' }],
+      mode: 'full-release',
+      foundBy: null,
+      fellBackToAlbum: false,
+      isPending: true,
+    })
+  })
+
+  it('orders rows by song order whatever the order of the results', () => {
+    const rows = groupResolvedSongs(
+      [buildResult('c', buildRelease('r3')), buildResult('a', buildRelease('r1')), buildResult('b', null)],
+      [buildSong('a'), buildSong('b'), buildSong('c')],
+    )
+
+    expect(rows.map((row) => row.songs[0].key)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('places a merged row at the position of its first song', () => {
+    const rows = groupResolvedSongs(
+      [buildResult('c', buildRelease('r1')), buildResult('b', null), buildResult('a', buildRelease('r1'))],
+      [buildSong('a'), buildSong('b'), buildSong('c')],
+    )
+
+    expect(rows.map((row) => row.songs.map(({ key }) => key))).toEqual([['a', 'c'], ['b']])
+  })
 })

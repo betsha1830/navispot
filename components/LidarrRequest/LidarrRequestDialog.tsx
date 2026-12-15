@@ -17,7 +17,6 @@ import {
   getChosenProfiles,
   isRowSendable,
   isSinglesWarningNeeded,
-  replaceResults,
   rowId,
   summariseOutcomes,
 } from './request-helpers'
@@ -27,6 +26,9 @@ interface LidarrRequestDialogProps {
   open: boolean
   onClose: () => void
 }
+
+const withResults = (previous: Map<string, ResolveResult>, results: ResolveResult[]): Map<string, ResolveResult> =>
+  new Map([...previous, ...results.map((result) => [result.key, result] as const)])
 
 const errorMessage = (error: unknown, fallback: string): string =>
   error instanceof Error && error.message ? error.message : fallback
@@ -44,7 +46,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
   const [settings] = useState(loadLidarrSettings)
   const [initialSongs] = useState(() => buildSongsToResolve(songs, settings.defaultMode))
   const [modeOverrides, setModeOverrides] = useState<Map<string, ReleaseMode>>(new Map())
-  const [results, setResults] = useState<ResolveResult[]>([])
+  const [results, setResults] = useState<Map<string, ResolveResult>>(new Map())
   const [progress, setProgress] = useState(() => ({
     started: Math.min(RESOLVE_BATCH_SIZE, initialSongs.length),
     completed: 0,
@@ -78,7 +80,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
           failedResults(batch, errorMessage(error, 'Lookup failed')),
         )
         if (signal.aborted) return
-        setResults((previous) => [...previous, ...batchResults])
+        setResults((previous) => withResults(previous, batchResults))
         setProgress(({ completed }) => ({
           completed: completed + batch.length,
           started: Math.min(completed + batch.length + RESOLVE_BATCH_SIZE, initialSongs.length),
@@ -95,7 +97,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     () => initialSongs.map((song) => ({ ...song, mode: modeOverrides.get(song.key) ?? song.mode })),
     [initialSongs, modeOverrides],
   )
-  const rows = useMemo(() => groupResolvedSongs(results, currentSongs), [results, currentSongs])
+  const rows = useMemo(() => groupResolvedSongs([...results.values()], currentSongs), [results, currentSongs])
 
   const outcomeFor = (row: ReviewRow): RequestResult | undefined =>
     row.foreignAlbumId ? outcomes.get(row.foreignAlbumId) : undefined
@@ -132,7 +134,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     }
     if (signal?.aborted) return
 
-    setResults((previous) => replaceResults(previous, rowKeys, replacements))
+    setResults((previous) => withResults(previous, replacements))
     setBusyKeys((previous) => new Set([...previous].filter((key) => !rowKeys.has(key))))
   }
 

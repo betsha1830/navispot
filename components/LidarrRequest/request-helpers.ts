@@ -34,25 +34,6 @@ export const chunk = <T>(items: T[], size: number): T[][] =>
 export const failedResults = (songs: SongToResolve[], error: string): ResolveResult[] =>
   songs.map((song) => ({ key: song.key, release: null, foundBy: null, fellBackToAlbum: false, error }))
 
-/**
- * Replaces the results for the given song keys, placing the new results where the first
- * replaced result was so the row keeps its place in the list.
- */
-export const replaceResults = (
-  results: ResolveResult[],
-  replacedKeys: Set<string>,
-  replacements: ResolveResult[],
-): ResolveResult[] => {
-  const insertAt = results.findIndex((result) => replacedKeys.has(result.key))
-  if (insertAt === -1) return [...results, ...replacements]
-
-  return [
-    ...results.slice(0, insertAt),
-    ...replacements,
-    ...results.slice(insertAt).filter((result) => !replacedKeys.has(result.key)),
-  ]
-}
-
 export const rowId = (row: ReviewRow): string => row.foreignAlbumId ?? `song:${row.songs[0]?.key ?? ''}`
 
 export const isRowSendable = (row: ReviewRow, outcome?: RequestResult): boolean =>
