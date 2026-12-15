@@ -232,6 +232,31 @@ describe('LidarrRequestDialog', () => {
     expect(checkboxLabels()).toEqual(['Request Release 1', 'Request Release 2'])
   })
 
+  it('summarises the lookup results above the table', async () => {
+    stubFetch({ release: (song) => (song.key === '3' ? null : buildRelease(song.key)) })
+
+    renderDialog(['1', '2', '3'].map((id) => buildSong(id)))
+
+    expect(await screen.findByText('2 releases found · 1 song not found')).not.toBeNull()
+  })
+
+  it('updates the lookup summary as each batch returns', async () => {
+    let resolveCallCount = 0
+    stubFetch({
+      resolve: (songs) => {
+        resolveCallCount += 1
+
+        return resolveCallCount === 1
+          ? Promise.resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
+          : new Promise<Response>(() => undefined)
+      },
+    })
+
+    renderDialog(['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id)))
+
+    expect(await screen.findByText('5 releases found')).not.toBeNull()
+  })
+
   it('looks up a track that appears in two playlists only once', async () => {
     const fetchMock = stubFetch()
 

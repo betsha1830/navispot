@@ -74,3 +74,27 @@ export const summariseOutcomes = (results: RequestResult[]): string => {
 
   return `Requested ${requestedCount} ${requestedCount === 1 ? 'release' : 'releases'}, ${countOf('already-requested')} already requested, ${countOf('failed')} failed`
 }
+
+const pluralise = (count: number, singular: string, plural: string): string =>
+  `${count} ${count === 1 ? singular : plural}`
+
+/**
+ * Summarises the rows looked up so far, leaving out pending rows and zero counts, for example
+ * "2 releases found · 1 release already in Lidarr · 1 song not found · 1 lookup failed".
+ */
+export const summariseLookups = (rows: ReviewRow[]): string => {
+  const settledRows = rows.filter((row) => !row.isPending)
+  const failedCount = settledRows.filter((row) => row.error !== undefined).length
+  const notFoundCount = settledRows.filter((row) => row.error === undefined && row.release === null).length
+  const alreadyInLidarrCount = settledRows.filter((row) => row.release?.monitored === true).length
+  const foundCount = settledRows.filter((row) => row.release !== null && row.release.monitored !== true).length
+
+  return [
+    foundCount > 0 && `${pluralise(foundCount, 'release', 'releases')} found`,
+    alreadyInLidarrCount > 0 && `${pluralise(alreadyInLidarrCount, 'release', 'releases')} already in Lidarr`,
+    notFoundCount > 0 && `${pluralise(notFoundCount, 'song', 'songs')} not found`,
+    failedCount > 0 && `${pluralise(failedCount, 'lookup', 'lookups')} failed`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}

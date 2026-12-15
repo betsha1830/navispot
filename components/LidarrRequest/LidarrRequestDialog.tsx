@@ -18,6 +18,7 @@ import {
   isRowSendable,
   isSinglesWarningNeeded,
   rowId,
+  summariseLookups,
   summariseOutcomes,
 } from './request-helpers'
 
@@ -201,6 +202,10 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
             </div>
           </div>
         )}
+
+        <p aria-live="polite" className="min-h-5 px-6 pt-3 text-sm text-zinc-600 dark:text-zinc-400">
+          {summariseLookups(rows.filter((row) => !isRowBusy(row)))}
+        </p>
 
         <div className="flex-1 overflow-auto px-6 py-4">
           <table className="w-full">

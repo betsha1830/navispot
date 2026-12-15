@@ -4,12 +4,10 @@ import {
   chunk,
   getChosenProfiles,
   isRowSendable,
+  summariseLookups,
   summariseOutcomes,
 } from './request-helpers'
 import type { ReviewRow } from '@/lib/lidarr/grouping'
-import type { ResolveResult } from '@/lib/lidarr/types'
-
-const buildResult = (key: string): ResolveResult => ({ key, release: null, foundBy: null, fellBackToAlbum: false })
 
 const buildRow = (overrides: Partial<ReviewRow> = {}): ReviewRow => ({
   foreignAlbumId: 'release-1',
@@ -74,5 +72,35 @@ describe('request helpers', () => {
         { foreignAlbumId: 'b', outcome: 'already-requested' },
       ]),
     ).toBe('Requested 1 release, 1 already requested, 0 failed')
+  })
+
+  it('summarises lookups in found, already in Lidarr, not found and failed order', () => {
+    expect(
+      summariseLookups([
+        buildRow({ error: 'Lookup failed', release: null }),
+        buildRow({ release: null }),
+        buildRow({ release: { ...buildRow().release!, lidarrAlbumId: 2, monitored: true } }),
+        buildRow(),
+        buildRow(),
+      ]),
+    ).toBe('2 releases found · 1 release already in Lidarr · 1 song not found · 1 lookup failed')
+  })
+
+  it('uses the singular and plural for each lookup count', () => {
+    expect(
+      summariseLookups([
+        buildRow(),
+        buildRow({ release: { ...buildRow().release!, lidarrAlbumId: 2, monitored: true } }),
+        buildRow({ release: { ...buildRow().release!, lidarrAlbumId: 3, monitored: true } }),
+        buildRow({ release: null }),
+        buildRow({ release: null }),
+        buildRow({ error: 'Lookup failed', release: null }),
+        buildRow({ error: 'Lookup failed', release: null }),
+      ]),
+    ).toBe('1 release found · 2 releases already in Lidarr · 2 songs not found · 2 lookups failed')
+  })
+
+  it('leaves zero counts and pending rows out of the lookup summary', () => {
+    expect(summariseLookups([buildRow({ release: null }), buildRow({ release: null, isPending: true })])).toBe('1 song not found')
   })
 })
