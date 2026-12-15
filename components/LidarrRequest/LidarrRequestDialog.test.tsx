@@ -128,6 +128,23 @@ const ClosableDialog = ({ songs }: { songs: Song[] }): ReactElement => {
   return <LidarrRequestDialog songs={songs} open={isOpen} onClose={() => setIsOpen(false)} />
 }
 
+const failingFirstLookup = (failingKeys: string[]): ((songs: SongToResolve[]) => Promise<Response>) => {
+  const attempted = new Set<string>()
+
+  return async (songs) => {
+    const results = songs.map((song): ResolveResult => {
+      const isFirstFailingAttempt = failingKeys.includes(song.key) && !attempted.has(song.key)
+      attempted.add(song.key)
+
+      return isFirstFailingAttempt
+        ? { key: song.key, release: null, foundBy: null, fellBackToAlbum: false, error: 'Lidarr returned an unexpected response' }
+        : { key: song.key, release: buildRelease(song.key), foundBy: 'isrc', fellBackToAlbum: false }
+    })
+
+    return jsonResponse({ results })
+  }
+}
+
 const checkboxLabels = (): (string | null)[] =>
   screen.getAllByRole('checkbox').map((checkbox) => checkbox.getAttribute('aria-label'))
 
@@ -592,5 +609,84 @@ describe('LidarrRequestDialog', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Mode for Release 1' }), { target: { value: 'single' } })
 
     expect(await screen.findByRole('checkbox', { name: 'Request The Single' })).not.toBeNull()
+  })
+
+  it('offers to retry the failed lookups once lookups finish', async () => {
+    stubFetch({ resolve: failingFirstLookup(['2', '3']) })
+
+    renderDialog(['1', '2', '3'].map((id) => buildSong(id)))
+    await waitForLookupToFinish()
+
+    expect(screen.getByRole('button', { name: 'Retry failed (2)' })).not.toBeNull()
+  })
+
+  it('does not offer a retry when no lookup failed', async () => {
+    stubFetch()
+
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+
+    expect(screen.queryByRole('button', { name: /Retry failed/ })).toBeNull()
+  })
+
+  it('re-resolves only the failed songs when Retry failed is clicked', async () => {
+    const fetchMock = stubFetch({ resolve: failingFirstLookup(['2']) })
+    renderDialog(['1', '2', '3'].map((id) => buildSong(id)))
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed (1)' }))
+    await waitFor(() => expect(resolveBodies(fetchMock)).toHaveLength(2))
+
+    expect(resolveBodies(fetchMock)[1].map((song) => song.key)).toEqual(['2'])
+  })
+
+  it('retries failed songs in batches of at most five', async () => {
+    const failingKeys = ['1', '2', '3', '4', '5', '6', '7']
+    const fetchMock = stubFetch({ resolve: failingFirstLookup(failingKeys) })
+    renderDialog(failingKeys.map((id) => buildSong(id)))
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed (7)' }))
+    await waitFor(() => expect(resolveBodies(fetchMock)).toHaveLength(4))
+
+    expect(resolveBodies(fetchMock).slice(2).map((batch) => batch.length)).toEqual([5, 2])
+  })
+
+  it('fills a retried row in place', async () => {
+    stubFetch({ resolve: failingFirstLookup(['2']) })
+    renderDialog(['1', '2', '3'].map((id) => buildSong(id)))
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed (1)' }))
+    await screen.findByRole('checkbox', { name: 'Request Release 2' })
+
+    expect(checkboxLabels()).toEqual(['Request Release 1', 'Request Release 2', 'Request Release 3'])
+  })
+
+  it('starts no further retry batch after the dialog is closed', async () => {
+    const failingKeys = ['1', '2', '3', '4', '5', '6', '7']
+    const failFirst = failingFirstLookup(failingKeys)
+    let resolveCallCount = 0
+    let finishRetryBatch: () => void = () => undefined
+    const fetchMock = stubFetch({
+      resolve: (songs) => {
+        resolveCallCount += 1
+        if (resolveCallCount <= 2) return failFirst(songs)
+
+        return new Promise<Response>((resolve) => {
+          finishRetryBatch = (): void => resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
+        })
+      },
+    })
+    render(<ClosableDialog songs={failingKeys.map((id) => buildSong(id))} />)
+    await waitForLookupToFinish()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed (7)' }))
+    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(3))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Lidarr request' }))
+    finishRetryBatch()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(3)
   })
 })

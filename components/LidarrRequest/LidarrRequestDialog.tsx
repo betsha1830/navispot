@@ -133,6 +133,29 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     setBusyKeys((previous) => new Set([...previous].filter((key) => !rowKeys.has(key))))
   }
 
+  const failedSongKeys = new Set(
+    rows.filter((row) => row.error !== undefined && !isRowBusy(row)).flatMap((row) => row.songs.map((song) => song.key)),
+  )
+
+  const retryFailed = async (): Promise<void> => {
+    const signal = signalRef.current
+    const retriedSongs = currentSongs.filter((song) => failedSongKeys.has(song.key))
+
+    setBusyKeys((previous) => new Set([...previous, ...failedSongKeys]))
+
+    for (const batch of chunk(retriedSongs, RESOLVE_BATCH_SIZE)) {
+      if (signal?.aborted) return
+      const batchResults = await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
+        failedResults(batch, errorMessage(error, 'Lookup failed')),
+      )
+      if (signal?.aborted) return
+
+      const batchKeys = new Set(batch.map((song) => song.key))
+      setResults((previous) => withResults(previous, batchResults))
+      setBusyKeys((previous) => new Set([...previous].filter((key) => !batchKeys.has(key))))
+    }
+  }
+
   const send = async (): Promise<void> => {
     const profiles = getChosenProfiles(settings)
     if (!profiles) {
@@ -203,9 +226,20 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
           </div>
         )}
 
-        <p aria-live="polite" className="min-h-5 px-6 pt-3 text-sm text-zinc-600 dark:text-zinc-400">
-          {summariseLookups(rows.filter((row) => !isRowBusy(row)))}
-        </p>
+        <div className="flex min-h-9 items-center justify-between gap-4 px-6 pt-3">
+          <p aria-live="polite" className="text-sm text-zinc-600 dark:text-zinc-400">
+            {summariseLookups(rows.filter((row) => !isRowBusy(row)))}
+          </p>
+          {!isResolving && failedSongKeys.size > 0 && (
+            <button
+              onClick={() => void retryFailed()}
+              disabled={isSending}
+              className="shrink-0 rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {`Retry failed (${failedSongKeys.size})`}
+            </button>
+          )}
+        </div>
 
         <div className="flex-1 overflow-auto px-6 py-4">
           <table className="w-full">
