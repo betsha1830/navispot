@@ -1,5 +1,5 @@
 import type { lookupReleaseGroupsByIsrc } from '@/lib/musicbrainz/server-client'
-import { buildTextTerm, pickLidarrAlbum, pickReleaseGroup } from './release-selection'
+import { buildSearchTerms, pickLidarrAlbum, pickReleaseGroup, type SearchStage } from './release-selection'
 import { LidarrError, type LidarrAlbum, type LidarrClient } from './server-client'
 import type { ReleaseType, ResolvedRelease, ResolveResult, SongToResolve } from './types'
 
@@ -78,16 +78,63 @@ const findByIsrc = async (
   }
 }
 
+const isTermSpecificFailure = (error: unknown): boolean =>
+  error instanceof LidarrError && (error.kind === 'bad-response' || error.kind === 'not-found')
+
+/**
+ * Searches Lidarr by text, trying each stage's terms in order and stopping at the first that
+ * gives a qualifying match. A term Lidarr fails to search counts as having no results; the
+ * song only errors when every term searched failed.
+ */
 const findByText = async (song: SongToResolve, { lidarr }: ResolverDependencies): Promise<Found | null> => {
-  const match = pickLidarrAlbum(await lidarr.lookupAlbums(buildTextTerm(song, song.mode)), song)
-  if (song.mode !== 'single' || (match && !match.fellBackToAlbum)) return match
+  const albumsByTerm = new Map<string, LidarrAlbum[]>()
+  let lastFailure: unknown
+  let hasSearched = false
 
-  const fullRelease = pickLidarrAlbum(await lidarr.lookupAlbums(buildTextTerm(song, 'full-release')), {
-    ...song,
-    mode: 'full-release',
-  })
+  const search = async (term: string): Promise<LidarrAlbum[]> => {
+    const cached = albumsByTerm.get(term)
+    if (cached) return cached
 
-  return fullRelease ? { album: fullRelease.album, fellBackToAlbum: true } : match
+    try {
+      const albums = await lidarr.lookupAlbums(term)
+      hasSearched = true
+      albumsByTerm.set(term, albums)
+
+      return albums
+    } catch (error) {
+      if (!isTermSpecificFailure(error)) throw error
+      lastFailure = error
+      albumsByTerm.set(term, [])
+
+      return []
+    }
+  }
+
+  const findInStage = async (stage: SearchStage, selectionSong: SongToResolve): Promise<Found | null> => {
+    let fallback: Found | null = null
+    for (const term of buildSearchTerms(song, stage)) {
+      const match = pickLidarrAlbum(await search(term), selectionSong)
+      if (match && (selectionSong.mode !== 'single' || !match.fellBackToAlbum)) return match
+      fallback ??= match
+    }
+
+    return fallback
+  }
+
+  const found = await (async (): Promise<Found | null> => {
+    if (song.mode !== 'single') return findInStage('full-release', song)
+
+    const single = await findInStage('single', song)
+    if (single && !single.fellBackToAlbum) return single
+
+    const fullRelease = await findInStage('album-fallback', { ...song, mode: 'full-release' })
+
+    return fullRelease ? { album: fullRelease.album, fellBackToAlbum: true } : single
+  })()
+
+  if (!found && !hasSearched && lastFailure !== undefined) throw lastFailure
+
+  return found
 }
 
 export const resolveSong = async (

@@ -6,7 +6,7 @@ import {
   stripTitleSuffix,
 } from '@/lib/matching/fuzzy'
 import type { LidarrAlbum } from './server-client'
-import type { ReleaseMode, SongToResolve } from './types'
+import type { SongToResolve } from './types'
 
 const MINIMUM_SIMILARITY = 0.6
 const BRACKETED_FEATURE_PATTERN = /\s*[([]\s*(?:feat\.?|ft\.?|featuring)\s[^)\]]*[)\]]/gi
@@ -139,5 +139,26 @@ export const pickLidarrAlbum = (
   return selection && { album: selection.source, fellBackToAlbum: selection.fellBackToAlbum }
 }
 
-export const buildTextTerm = (song: SongToResolve, mode: ReleaseMode): string =>
-  `${song.artist} ${mode === 'single' ? song.title : song.album}`
+export type SearchStage = 'single' | 'album-fallback' | 'full-release'
+
+/**
+ * Lists the Lidarr search terms for a stage of the text lookup, in the order to try them,
+ * without duplicates. A term whose title or album part is empty is skipped, so the artist is
+ * never searched alone.
+ */
+export const buildSearchTerms = (song: SongToResolve, stage: SearchStage): string[] => {
+  const artist = song.artist.trim()
+  const title = song.title.trim()
+  const cleanTitle = cleanSearchTitle(title)
+  const album = song.album.trim()
+  const withArtist = (part: string): [string, string] => [part, `${artist} ${part}`.trim()]
+  const alone = (part: string): [string, string] => [part, part]
+
+  const termsByStage: Record<SearchStage, [string, string][]> = {
+    single: [withArtist(title), withArtist(cleanTitle), alone(cleanTitle)],
+    'album-fallback': [withArtist(album), alone(album)],
+    'full-release': [withArtist(album), alone(album), withArtist(cleanTitle)],
+  }
+
+  return [...new Set(termsByStage[stage].filter(([part]) => part !== '').map(([, term]) => term))]
+}

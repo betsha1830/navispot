@@ -164,10 +164,18 @@ the internal URL.
 
 **Fallback path: Lidarr text lookup** (no ISRC, or no MusicBrainz match)
 
-- Full release: `<primary artist> <album name>`; Just this song:
-  `<primary artist> <song title>`, preferring Single/EP, else falling back to the
-  album as above. Pick by normalised title similarity, reusing helpers in
-  `lib/matching/` where they fit.
+- Terms are tried in order, without duplicates, stopping at the first that gives a
+  qualifying match. Full release: `<artist> <album>`, `<album>`,
+  `<artist> <clean title>`. Just this song: `<artist> <title>`,
+  `<artist> <clean title>`, `<clean title>`, preferring Single/EP, else falling back
+  to the album with `<artist> <album>`, `<album>`. A term whose title or album part
+  is empty is skipped, so the artist is never searched alone (Lidarr's metadata
+  search fails on some artist-only terms). The clean title drops featured artists
+  and remix, edit, VIP and remaster suffixes. Pick by normalised title similarity,
+  reusing helpers in `lib/matching/` where they fit.
+- Lidarr answers 503 instantly and deterministically when its metadata search fails
+  for a term; that term counts as having no results. A song errors only when every
+  term searched failed. Lookups are retried once after 1 s on 502 and 504 only.
 - Normalise "Deluxe", "Remastered", year suffixes and similar before comparing.
 - The review shows which path found each row, so a weaker text match is visible.
 

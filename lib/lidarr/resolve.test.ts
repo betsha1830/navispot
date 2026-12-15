@@ -163,19 +163,94 @@ describe('resolveSong', () => {
     expect(result.fellBackToAlbum).toBe(true)
   })
 
-  it('looks up the full release by artist and album when the title lookup finds no single', async () => {
-    const lookupAlbums = vi
-      .fn()
-      .mockResolvedValueOnce([buildAlbum({ foreignAlbumId: 'live-album', title: 'Alive 2007' })])
-      .mockResolvedValueOnce([buildAlbum()])
+  it('looks up the full release by artist and album when the title lookups find no single', async () => {
+    const lookupAlbums = vi.fn(async (term: string) =>
+      term === 'Daft Punk Discovery' ? [buildAlbum()] : [buildAlbum({ foreignAlbumId: 'live-album', title: 'Alive 2007' })],
+    )
 
     const result = await resolveSong(buildSong({ isrc: undefined, mode: 'single' }), {
       lidarr: buildLidarr(lookupAlbums),
       lookupIsrc: vi.fn(),
     })
 
-    expect(lookupAlbums.mock.calls).toEqual([['Daft Punk One More Time'], ['Daft Punk Discovery']])
+    expect(lookupAlbums.mock.calls).toEqual([['Daft Punk One More Time'], ['One More Time'], ['Daft Punk Discovery']])
     expect(result).toMatchObject({ foundBy: 'text', fellBackToAlbum: true, release: { foreignAlbumId: 'group-id' } })
+  })
+
+  it('searches the terms of a single in order and then the album terms', async () => {
+    const lookupAlbums = vi.fn().mockResolvedValue([])
+
+    await resolveSong(buildSong({ isrc: undefined, mode: 'single', title: 'One More Time (feat. Romanthony)' }), {
+      lidarr: buildLidarr(lookupAlbums),
+      lookupIsrc: vi.fn(),
+    })
+
+    expect(lookupAlbums.mock.calls).toEqual([
+      ['Daft Punk One More Time (feat. Romanthony)'],
+      ['Daft Punk One More Time'],
+      ['One More Time'],
+      ['Daft Punk Discovery'],
+      ['Discovery'],
+    ])
+  })
+
+  it('searches the terms of a full release in order', async () => {
+    const lookupAlbums = vi.fn().mockResolvedValue([])
+
+    await resolveSong(buildSong({ isrc: undefined }), { lidarr: buildLidarr(lookupAlbums), lookupIsrc: vi.fn() })
+
+    expect(lookupAlbums.mock.calls).toEqual([['Daft Punk Discovery'], ['Discovery'], ['Daft Punk One More Time']])
+  })
+
+  it('never searches the artist alone when the album is empty', async () => {
+    const lookupAlbums = vi.fn().mockResolvedValue([])
+
+    await resolveSong(buildSong({ isrc: undefined, mode: 'single', artist: 'Knife Party', title: 'Centipede', album: '' }), {
+      lidarr: buildLidarr(lookupAlbums),
+      lookupIsrc: vi.fn(),
+    })
+
+    expect(lookupAlbums.mock.calls).toEqual([['Knife Party Centipede'], ['Centipede']])
+  })
+
+  it('moves on to the next term when Lidarr answers 503 and finds the album', async () => {
+    const lookupAlbums = vi.fn(async (term: string) => {
+      if (term === 'Daft Punk Discovery') throw new LidarrError('bad-response', 'status 503', 503)
+
+      return [buildAlbum()]
+    })
+
+    const result = await resolveSong(buildSong({ isrc: undefined }), { lidarr: buildLidarr(lookupAlbums), lookupIsrc: vi.fn() })
+
+    expect(result).toMatchObject({ foundBy: 'text', release: { foreignAlbumId: 'group-id' } })
+    expect(result.error).toBeUndefined()
+  })
+
+  it('reports no release rather than an error when one term returned nothing and the others failed', async () => {
+    const lookupAlbums = vi.fn(async (term: string) => {
+      if (term === 'Discovery') return []
+      throw new LidarrError('bad-response', 'status 503', 503)
+    })
+
+    const result = await resolveSong(buildSong({ isrc: undefined }), { lidarr: buildLidarr(lookupAlbums), lookupIsrc: vi.fn() })
+
+    expect(result).toEqual({ key: 'song-1', release: null, foundBy: null, fellBackToAlbum: false })
+  })
+
+  it('reports an error when every term fails', async () => {
+    const lookupAlbums = vi.fn().mockRejectedValue(new LidarrError('bad-response', 'status 500', 500))
+
+    const result = await resolveSong(buildSong({ isrc: undefined }), { lidarr: buildLidarr(lookupAlbums), lookupIsrc: vi.fn() })
+
+    expect(result.error).toBe('Lidarr returned an unexpected response')
+  })
+
+  it('stops searching when Lidarr rejects the API key', async () => {
+    const lookupAlbums = vi.fn().mockRejectedValue(new LidarrError('unauthorised', 'secret', 401))
+
+    await resolveSong(buildSong({ isrc: undefined }), { lidarr: buildLidarr(lookupAlbums), lookupIsrc: vi.fn() })
+
+    expect(lookupAlbums).toHaveBeenCalledTimes(1)
   })
 
   it('does not run the album lookup when the title lookup finds a single', async () => {

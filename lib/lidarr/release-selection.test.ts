@@ -3,7 +3,7 @@ import type { LidarrAlbum } from './server-client'
 import type { MbReleaseGroup } from '@/lib/musicbrainz/server-client'
 import type { SongToResolve } from './types'
 import {
-  buildTextTerm,
+  buildSearchTerms,
   cleanSearchTitle,
   normaliseTitle,
   pickLidarrAlbum,
@@ -221,13 +221,37 @@ describe('pickLidarrAlbum', () => {
   })
 })
 
-describe('buildTextTerm', () => {
-  it('uses artist and title in single mode', () => {
-    expect(buildTextTerm(buildSong(), 'single')).toBe('Daft Punk One More Time')
+describe('buildSearchTerms', () => {
+  it('searches artist and title, artist and cleaned title, then cleaned title for a single', () => {
+    expect(buildSearchTerms(buildSong({ title: 'One More Time (feat. Romanthony)' }), 'single')).toEqual([
+      'Daft Punk One More Time (feat. Romanthony)',
+      'Daft Punk One More Time',
+      'One More Time',
+    ])
   })
 
-  it('uses artist and album in full-release mode', () => {
-    expect(buildTextTerm(buildSong(), 'full-release')).toBe('Daft Punk Discovery')
+  it('searches a cleaned title that matches the title only once', () => {
+    expect(buildSearchTerms(buildSong(), 'single')).toEqual(['Daft Punk One More Time', 'One More Time'])
+  })
+
+  it('searches artist and album, then album, for the album fallback', () => {
+    expect(buildSearchTerms(buildSong(), 'album-fallback')).toEqual(['Daft Punk Discovery', 'Discovery'])
+  })
+
+  it('searches artist and album, album, then artist and cleaned title for a full release', () => {
+    expect(buildSearchTerms(buildSong({ title: 'One More Time - Radio Edit' }), 'full-release')).toEqual([
+      'Daft Punk Discovery',
+      'Discovery',
+      'Daft Punk One More Time',
+    ])
+  })
+
+  it('never searches the artist alone when the album is empty', () => {
+    expect(buildSearchTerms(buildSong({ album: ' ' }), 'album-fallback')).toEqual([])
+  })
+
+  it('skips album terms in full-release mode when the album is empty', () => {
+    expect(buildSearchTerms(buildSong({ album: '' }), 'full-release')).toEqual(['Daft Punk One More Time'])
   })
 })
 
