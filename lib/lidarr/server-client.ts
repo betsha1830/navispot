@@ -56,8 +56,8 @@ interface LidarrMetadataProfile {
 }
 
 const REQUEST_TIMEOUT_MS = 10_000
-const TRANSIENT_RETRY_DELAYS_MS = [1_000, 2_000]
-const TRANSIENT_STATUSES = new Set([502, 503, 504])
+const TRANSIENT_RETRY_DELAYS_MS = [1_000]
+const TRANSIENT_STATUSES = new Set([502, 504])
 
 const sleep = (durationMs: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, durationMs))
