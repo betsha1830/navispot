@@ -152,7 +152,7 @@ LIDARR_ACCESS_CODE=your_access_code
 
 1. In NaviSpot, open Settings → Lidarr and enter the access code. Choose the root folder, quality profile and metadata profile Lidarr should use, and whether requests default to the full release or just the song.
 2. After matching a playlist, use the **Send to Lidarr** button next to **Download**.
-3. Review each song in the dialog, which shows the release and its artist. The server looks each song up on MusicBrainz by ISRC (at most one request per second, identified by a NaviSpot User-Agent) and falls back to a text search that only accepts releases by the song's artist. When "Just this song" finds no single or EP, the dialog offers the full album instead, unticked so that you choose whether to send it. Nothing is sent to Lidarr until you confirm in the dialog.
+3. Review each song in the dialog, which shows the release and its artist. The server looks each song up on MusicBrainz by ISRC (at most one request per second, identified by a NaviSpot User-Agent) and falls back to a text search that only accepts releases by the song's artist. When "Just this song" finds no single or EP, the dialog offers the full album instead and marks the row "fell back to album"; untick it if you do not want the album. Nothing is sent to Lidarr until you confirm in the dialog.
 4. Songs that are already requested in Lidarr are reported as "already requested".
 
 **Requirements and limits:**

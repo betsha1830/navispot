@@ -53,7 +53,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
   }))
   const [isResolving, setIsResolving] = useState(initialSongs.length > 0)
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set())
-  const [toggledRowIds, setToggledRowIds] = useState<Set<string>>(new Set())
+  const [tickOverrides, setTickOverrides] = useState<Map<string, boolean>>(new Map())
   const [outcomes, setOutcomes] = useState<Map<string, RequestResult>>(new Map())
   const [isSending, setIsSending] = useState(false)
   const [options, setOptions] = useState<LidarrOptions | null>(null)
@@ -103,17 +103,11 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     row.foreignAlbumId ? outcomes.get(row.foreignAlbumId) : undefined
   const isRowBusy = (row: ReviewRow): boolean => row.songs.some((song) => busyKeys.has(song.key))
   const canSendRow = (row: ReviewRow): boolean => isRowSendable(row, outcomeFor(row)) && !isRowBusy(row)
-  const isRowChecked = (row: ReviewRow): boolean =>
-    canSendRow(row) && row.fellBackToAlbum === toggledRowIds.has(rowId(row))
+  const isRowChecked = (row: ReviewRow): boolean => canSendRow(row) && (tickOverrides.get(rowId(row)) ?? true)
   const checkedAlbumIds = rows.filter(isRowChecked).flatMap((row) => (row.foreignAlbumId ? [row.foreignAlbumId] : []))
 
   const toggleRow = (row: ReviewRow): void =>
-    setToggledRowIds((previous) => {
-      const next = new Set(previous)
-      if (!next.delete(rowId(row))) next.add(rowId(row))
-
-      return next
-    })
+    setTickOverrides((previous) => new Map(previous).set(rowId(row), !isRowChecked(row)))
 
   const changeRowMode = async (row: ReviewRow, mode: ReleaseMode): Promise<void> => {
     const signal = signalRef.current

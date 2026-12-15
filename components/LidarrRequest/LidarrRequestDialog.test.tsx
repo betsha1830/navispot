@@ -309,23 +309,38 @@ describe('LidarrRequestDialog', () => {
     expect([...(modeSelect as HTMLSelectElement).options].map((option) => option.text)).toEqual(['Full release', 'Just this song'])
   })
 
-  it('leaves a row that fell back to an album unticked by default', async () => {
+  it('ticks a row that fell back to an album by default', async () => {
     stubFetch({ resolve: async (songs) => fallbackResponse(songs) })
 
     renderDialog([buildSong('1')])
     await waitForLookupToFinish()
 
-    expect((screen.getByRole('checkbox', { name: 'Request Release 1' }) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole('checkbox', { name: 'Request Release 1' }) as HTMLInputElement).checked).toBe(true)
   })
 
-  it('lets the user tick a row that fell back to an album', async () => {
+  it('lets the user untick a row that fell back to an album', async () => {
     stubFetch({ resolve: async (songs) => fallbackResponse(songs) })
     renderDialog([buildSong('1')])
     await waitForLookupToFinish()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Request Release 1' }))
 
-    expect((screen.getByRole('checkbox', { name: 'Request Release 1' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'Request Release 1' }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('keeps a row unticked after a mode change that resolves to the same release', async () => {
+    stubFetch({
+      resolve: async (songs) =>
+        songs[0].mode === 'single' ? fallbackResponse(songs) : resolvedResponse(songs, (song) => buildRelease(song.key)),
+    })
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Request Release 1' }))
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Mode for Release 1' }), { target: { value: 'single' } })
+    await screen.findByText(/fell back to album/)
+
+    expect((screen.getByRole('checkbox', { name: 'Request Release 1' }) as HTMLInputElement).checked).toBe(false)
   })
 
   it('requests nothing until Send is clicked', async () => {
