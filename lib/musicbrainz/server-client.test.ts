@@ -6,9 +6,10 @@ type ClientModule = typeof import('./server-client')
 const jsonResponse = (body: unknown, init: ResponseInit = {}): Response =>
   new Response(JSON.stringify(body), { status: 200, ...init })
 
-const release = (releaseGroup: Record<string, unknown>): Record<string, unknown> => ({
+const release = (releaseGroup: Record<string, unknown>, date?: string): Record<string, unknown> => ({
   id: 'release-id',
   title: 'Release',
+  ...(date === undefined ? {} : { date }),
   'release-group': releaseGroup,
 })
 
@@ -58,14 +59,20 @@ describe('musicbrainz server client', () => {
   })
 
   describe('lookupReleaseGroupsByIsrc', () => {
-    it('requests the ISRC endpoint with the user agent', async () => {
+    it('searches recordings by ISRC', async () => {
       fetchMock.mockResolvedValue(jsonResponse({ recordings: [] }))
 
       await client.lookupReleaseGroupsByIsrc('GBAYE0601498')
 
-      const [url, init] = fetchMock.mock.calls[0]
-      expect(url).toBe('https://musicbrainz.org/ws/2/isrc/GBAYE0601498?inc=releases+release-groups&fmt=json')
-      expect(init.headers).toMatchObject({
+      expect(fetchMock.mock.calls[0][0]).toBe('https://musicbrainz.org/ws/2/recording?query=isrc%3AGBAYE0601498&fmt=json')
+    })
+
+    it('sends the user agent', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ recordings: [] }))
+
+      await client.lookupReleaseGroupsByIsrc('GBAYE0601498')
+
+      expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
         'User-Agent': 'NaviSpot/0.1.0 ( https://github.com/betsha1830/navispot )',
         Accept: 'application/json',
       })
@@ -76,11 +83,11 @@ describe('musicbrainz server client', () => {
     })
 
     it('returns a release group shared by two recordings once', async () => {
-      const sharedGroup = { id: 'group-1', title: 'Shared', 'primary-type': 'Album', 'first-release-date': '2006-05-01' }
+      const sharedGroup = { id: 'group-1', title: 'Shared', 'primary-type': 'Album' }
       fetchMock.mockResolvedValue(
         jsonResponse({
           recordings: [
-            { id: 'rec-1', title: 'Song', releases: [release(sharedGroup)] },
+            { id: 'rec-1', title: 'Song', releases: [release(sharedGroup, '2006-05-01')] },
             { id: 'rec-2', title: 'Song', releases: [release(sharedGroup), release({ id: 'group-2', title: 'Other', 'primary-type': 'Single' })] },
           ],
         }),
@@ -115,10 +122,26 @@ describe('musicbrainz server client', () => {
       expect(groups.map((group) => group.primaryType)).toEqual(['Other', null])
     })
 
+    it('uses the earliest release date seen for a release group', async () => {
+      const group = { id: 'group-1', title: 'Shared', 'primary-type': 'Album' }
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          recordings: [
+            { id: 'rec-1', title: 'Song', releases: [release(group, '2010-02-03'), release(group)] },
+            { id: 'rec-2', title: 'Song', releases: [release(group, '2006-05-01'), release(group, '2008')] },
+          ],
+        }),
+      )
+
+      const [found] = await client.lookupReleaseGroupsByIsrc('GBAYE0601498')
+
+      expect(found.firstReleaseDate).toBe('2006-05-01')
+    })
+
     it('omits an empty first release date', async () => {
       fetchMock.mockResolvedValue(
         jsonResponse({
-          recordings: [{ id: 'rec-1', title: 'Song', releases: [release({ id: 'g', title: 'A', 'primary-type': 'EP', 'first-release-date': '' })] }],
+          recordings: [{ id: 'rec-1', title: 'Song', releases: [release({ id: 'g', title: 'A', 'primary-type': 'EP' }, '')] }],
         }),
       )
 

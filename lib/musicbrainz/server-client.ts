@@ -5,14 +5,14 @@ export interface MbReleaseGroup {
   firstReleaseDate?: string
 }
 
-interface MbIsrcResponse {
+interface MbRecordingSearchResponse {
   recordings?: {
     releases?: {
+      date?: string | null
       'release-group'?: {
         id: string
         title: string
         'primary-type'?: string | null
-        'first-release-date'?: string | null
       }
     }[]
   }[]
@@ -56,7 +56,7 @@ const enqueueRequest = createRateQueue(RATE_INTERVAL_MS)
 
 const fetchIsrc = (isrc: string): Promise<Response> =>
   enqueueRequest(() =>
-    fetch(`${MUSICBRAINZ_BASE_URL}/isrc/${isrc}?inc=releases+release-groups&fmt=json`, {
+    fetch(`${MUSICBRAINZ_BASE_URL}/recording?query=${encodeURIComponent(`isrc:${isrc}`)}&fmt=json`, {
       headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT, Accept: 'application/json' },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       cache: 'no-store',
@@ -104,19 +104,25 @@ export const lookupReleaseGroupsByIsrc = async (isrc: string): Promise<MbRelease
 
   const body = (await response.json().catch((): never => {
     throw new Error('MusicBrainz returned an unreadable response')
-  })) as MbIsrcResponse
+  })) as MbRecordingSearchResponse
 
   const groups = new Map<string, MbReleaseGroup>()
   for (const recording of body.recordings ?? []) {
-    for (const { 'release-group': group } of recording.releases ?? []) {
-      if (group && !groups.has(group.id)) {
-        groups.set(group.id, {
-          id: group.id,
-          title: group.title,
-          primaryType: toPrimaryType(group['primary-type']),
-          ...(group['first-release-date'] ? { firstReleaseDate: group['first-release-date'] } : {}),
-        })
+    for (const { date, 'release-group': group } of recording.releases ?? []) {
+      if (!group) {
+        continue
       }
+      const existing = groups.get(group.id) ?? {
+        id: group.id,
+        title: group.title,
+        primaryType: toPrimaryType(group['primary-type']),
+      }
+      groups.set(
+        group.id,
+        date && (!existing.firstReleaseDate || date < existing.firstReleaseDate)
+          ? { ...existing, firstReleaseDate: date }
+          : existing,
+      )
     }
   }
 

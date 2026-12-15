@@ -144,9 +144,12 @@ the internal URL.
 
 **Primary path: MusicBrainz by ISRC** (`lib/musicbrainz/server-client.ts`)
 
-- `GET https://musicbrainz.org/ws/2/isrc/<isrc>?inc=releases+release-groups&fmt=json`
-  returns the recording(s) and every release containing it, each with its release
-  group (the MBID Lidarr calls `foreignAlbumId`) and primary type.
+- `GET https://musicbrainz.org/ws/2/recording?query=isrc:<isrc>&fmt=json` (a
+  recording search) returns the recording(s) and every release containing it, each
+  with its date and release group (the MBID Lidarr calls `foreignAlbumId`) and
+  primary type. A release group's first release date is the earliest release date
+  seen for it. (The `/isrc/<isrc>` resource rejects `inc=release-groups` with a
+  400, and with `inc=releases` alone returns no release groups.)
 - **Full release:** pick the release group of type Album whose title best matches
   the Spotify album name; if none is type Album, the best title match of any type.
 - **Just this song:** pick a release group of type Single or EP; if several, the
