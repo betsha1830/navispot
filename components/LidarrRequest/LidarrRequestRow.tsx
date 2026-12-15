@@ -25,7 +25,10 @@ const describeStatus = (row: ReviewRow, isBusy: boolean, outcome?: RequestResult
   }
   if (row.error) return { text: row.error, tone: 'text-red-600 dark:text-red-400' }
   if (!row.release) return { text: 'No release found', tone: 'text-zinc-500 dark:text-zinc-400' }
-  if (row.release.monitored) return { text: 'Already monitored', tone: 'text-zinc-500 dark:text-zinc-400' }
+  if (row.release.monitored) return { text: 'Already in Lidarr', tone: 'text-zinc-500 dark:text-zinc-400' }
+  if (row.release.lidarrAlbumId !== undefined) {
+    return { text: 'In Lidarr, not monitored', tone: 'text-zinc-600 dark:text-zinc-300' }
+  }
 
   return { text: 'Ready', tone: 'text-zinc-600 dark:text-zinc-300' }
 }

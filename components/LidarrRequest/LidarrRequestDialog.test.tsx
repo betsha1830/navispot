@@ -274,6 +274,31 @@ describe('LidarrRequestDialog', () => {
     expect(((await screen.findByRole('checkbox', { name: 'Request Release 1' })) as HTMLInputElement).disabled).toBe(true)
   })
 
+  it('shows a monitored release as already in Lidarr', async () => {
+    stubFetch({ release: (song) => buildRelease(song.key, { lidarrAlbumId: 9, monitored: true }) })
+
+    renderDialog([buildSong('1')])
+
+    expect(await screen.findByText('Already in Lidarr')).not.toBeNull()
+  })
+
+  it('shows an unmonitored release in the library as in Lidarr but not monitored', async () => {
+    stubFetch({ release: (song) => buildRelease(song.key, { lidarrAlbumId: 9, monitored: false }) })
+
+    renderDialog([buildSong('1')])
+
+    expect(await screen.findByText('In Lidarr, not monitored')).not.toBeNull()
+  })
+
+  it('ticks an unmonitored release in the library so that Send monitors it', async () => {
+    stubFetch({ release: (song) => buildRelease(song.key, { lidarrAlbumId: 9, monitored: false }) })
+
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+
+    expect((screen.getByRole('checkbox', { name: 'Request Release 1' }) as HTMLInputElement).checked).toBe(true)
+  })
+
   it('disables the checkbox of a song with no release', async () => {
     stubFetch({ release: () => null })
 
