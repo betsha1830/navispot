@@ -56,7 +56,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set())
   const [tickOverrides, setTickOverrides] = useState<Map<string, boolean>>(new Map())
   const [outcomes, setOutcomes] = useState<Map<string, RequestResult>>(new Map())
-  const [isSending, setIsSending] = useState(false)
+  const [sendingAlbumIds, setSendingAlbumIds] = useState<Set<string> | null>(null)
   const [options, setOptions] = useState<LidarrOptions | null>(null)
   const signalRef = useRef<AbortSignal | undefined>(undefined)
 
@@ -164,9 +164,10 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     }
 
     const signal = signalRef.current
-    setIsSending(true)
+    const targets = buildRequestTargets(checkedAlbumIds, profiles)
+    setSendingAlbumIds(new Set(targets.map((target) => target.foreignAlbumId)))
     try {
-      const requestResults = await requestReleases(buildRequestTargets(checkedAlbumIds, profiles), settings.accessCode)
+      const requestResults = await requestReleases(targets, settings.accessCode)
       const hasFailures = requestResults.some((result) => result.outcome === 'failed')
       ;(hasFailures ? showWarning : showSuccess)(summariseOutcomes(requestResults))
       if (!signal?.aborted) {
@@ -177,10 +178,11 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     } catch (error) {
       showError(errorMessage(error, 'Could not send to Lidarr'))
     } finally {
-      if (!signal?.aborted) setIsSending(false)
+      if (!signal?.aborted) setSendingAlbumIds(null)
     }
   }
 
+  const isSending = sendingAlbumIds !== null
   const total = initialSongs.length
   const progressPercent = total > 0 ? Math.round((progress.completed / total) * 100) : 100
 
@@ -262,6 +264,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
                   isChecked={isRowChecked(row)}
                   isSendable={canSendRow(row) && !isSending}
                   isBusy={isRowBusy(row)}
+                  isBeingSent={row.foreignAlbumId !== null && (sendingAlbumIds?.has(row.foreignAlbumId) ?? false)}
                   isModeLocked={isResolving || isSending}
                   showsSinglesWarning={isSinglesWarningNeeded(row, options, settings.metadataProfileId)}
                   outcome={outcomeFor(row)}
@@ -278,7 +281,8 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
           <div className="flex items-center gap-2">
             <button
               onClick={onClose}
-              className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              disabled={isSending}
+              className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
             >
               Cancel
             </button>
@@ -286,9 +290,19 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
               onClick={() => void send()}
               disabled={isResolving || isSending || checkedAlbumIds.length === 0}
               aria-busy={isSending}
-              className="rounded-lg px-4 py-2 text-sm font-medium bg-blue-500 hover:bg-blue-600 text-white transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium bg-blue-500 hover:bg-blue-600 text-white transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Send to Lidarr
+              {sendingAlbumIds ? (
+                <>
+                  <svg aria-hidden="true" className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth={4} />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+                  </svg>
+                  {`Sending ${sendingAlbumIds.size} ${sendingAlbumIds.size === 1 ? 'release' : 'releases'}…`}
+                </>
+              ) : (
+                'Send to Lidarr'
+              )}
             </button>
           </div>
         </div>

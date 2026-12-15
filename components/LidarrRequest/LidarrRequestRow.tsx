@@ -9,6 +9,7 @@ interface LidarrRequestRowProps {
   isChecked: boolean
   isSendable: boolean
   isBusy: boolean
+  isBeingSent: boolean
   isModeLocked: boolean
   showsSinglesWarning: boolean
   outcome?: RequestResult
@@ -16,8 +17,14 @@ interface LidarrRequestRowProps {
   onModeChange: (mode: ReleaseMode) => void
 }
 
-const describeStatus = (row: ReviewRow, isBusy: boolean, outcome?: RequestResult): { text: string; tone: string } => {
+const describeStatus = (
+  row: ReviewRow,
+  isBusy: boolean,
+  isBeingSent: boolean,
+  outcome?: RequestResult,
+): { text: string; tone: string } => {
   if (isBusy || row.isPending) return { text: 'Looking up…', tone: 'text-zinc-500 dark:text-zinc-400' }
+  if (isBeingSent) return { text: 'Sending…', tone: 'text-blue-600 dark:text-blue-400' }
   if (outcome?.outcome === 'requested') return { text: 'Requested', tone: 'text-green-600 dark:text-green-400' }
   if (outcome?.outcome === 'already-requested') return { text: 'Already requested', tone: 'text-zinc-500 dark:text-zinc-400' }
   if (outcome?.outcome === 'failed') {
@@ -48,6 +55,7 @@ export const LidarrRequestRow = ({
   isChecked,
   isSendable,
   isBusy,
+  isBeingSent,
   isModeLocked,
   showsSinglesWarning,
   outcome,
@@ -55,7 +63,7 @@ export const LidarrRequestRow = ({
   onModeChange,
 }: LidarrRequestRowProps): ReactElement => {
   const label = row.release?.title ?? row.songs[0]?.title ?? ''
-  const status = describeStatus(row, isBusy, outcome)
+  const status = describeStatus(row, isBusy, isBeingSent, outcome)
 
   return (
     <tr className="h-[4.5rem] border-b border-zinc-200 dark:border-zinc-800 align-top">

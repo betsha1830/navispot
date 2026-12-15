@@ -689,4 +689,61 @@ describe('LidarrRequestDialog', () => {
 
     expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(3)
   })
+
+  it('shows how many releases are being sent on a disabled Send button', async () => {
+    const fetchMock = stubFetch()
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+    fetchMock.mockImplementation(() => new Promise<Response>(() => undefined))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+
+    expect(((await screen.findByRole('button', { name: 'Sending 2 releases…' })) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('marks the Send button busy while sending', async () => {
+    const fetchMock = stubFetch()
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+    fetchMock.mockImplementation(() => new Promise<Response>(() => undefined))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+
+    expect((await screen.findByRole('button', { name: 'Sending 1 release…' })).getAttribute('aria-busy')).toBe('true')
+  })
+
+  it('shows Sending on each checked row while sending', async () => {
+    const fetchMock = stubFetch()
+    renderDialog([buildSong('1'), buildSong('2'), buildSong('3')])
+    await waitForLookupToFinish()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Request Release 2' }))
+    fetchMock.mockImplementation(() => new Promise<Response>(() => undefined))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+
+    expect(await screen.findAllByText('Sending…')).toHaveLength(2)
+  })
+
+  it('disables Cancel while sending', async () => {
+    const fetchMock = stubFetch()
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+    fetchMock.mockImplementation(() => new Promise<Response>(() => undefined))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+    await screen.findByRole('button', { name: 'Sending 1 release…' })
+
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('restores the Send button after sending finishes', async () => {
+    stubFetch({ request: () => [{ foreignAlbumId: 'release-1', outcome: 'failed' }] })
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+    await screen.findByText('Failed')
+
+    expect((screen.getByRole('button', { name: 'Send to Lidarr' }) as HTMLButtonElement).disabled).toBe(false)
+  })
 })
