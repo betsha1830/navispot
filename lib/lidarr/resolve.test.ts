@@ -245,6 +245,17 @@ describe('resolveSong', () => {
     expect(result.error).toBe('Lidarr returned an unexpected response')
   })
 
+  it("reports that Lidarr's metadata search failed when every term answers 503", async () => {
+    const lookupAlbums = vi.fn().mockRejectedValue(new LidarrError('bad-response', 'status 503', 503))
+
+    const result = await resolveSong(
+      buildSong({ isrc: undefined, mode: 'single', artist: 'Knife Party', title: 'Centipede', album: '' }),
+      { lidarr: buildLidarr(lookupAlbums), lookupIsrc: vi.fn() },
+    )
+
+    expect(result.error).toBe("Lidarr's metadata search failed for this song")
+  })
+
   it('stops searching when Lidarr rejects the API key', async () => {
     const lookupAlbums = vi.fn().mockRejectedValue(new LidarrError('unauthorised', 'secret', 401))
 

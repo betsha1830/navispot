@@ -14,6 +14,7 @@ interface Found {
 }
 
 const UNEXPECTED_RESPONSE_MESSAGE = 'Lidarr returned an unexpected response'
+const METADATA_SEARCH_FAILED_MESSAGE = "Lidarr's metadata search failed for this song"
 
 const RELEASE_TYPES: Record<string, ReleaseType> = {
   album: 'Album',
@@ -53,6 +54,7 @@ const errorMessageFor = (error: unknown): string => {
   if (error instanceof LidarrError) {
     if (error.kind === 'unauthorised') return "Lidarr rejected NaviSpot's API key"
     if (error.kind === 'unreachable') return 'Lidarr could not be reached'
+    if (error.kind === 'bad-response' && error.status === 503) return METADATA_SEARCH_FAILED_MESSAGE
   }
 
   return UNEXPECTED_RESPONSE_MESSAGE
