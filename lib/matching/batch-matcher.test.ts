@@ -1,122 +1,175 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SpotifyClient } from '@/lib/spotify/client'
-import type { NavidromeApiClient } from '@/lib/navidrome/client'
-import type { TrackExportStatus } from '@/lib/export/track-export-cache'
-import type { SpotifyTrack } from '@/types/spotify'
-import type { MatchStatus, TrackMatch } from '@/types/matching'
-import { trackKey } from '@/lib/spotify/track-identity'
-import { createBatchMatcher } from './batch-matcher'
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { DefaultBatchMatcher } from '@/lib/matching/batch-matcher';
+import type { NavidromeApiClient } from '@/lib/navidrome/client';
+import type { SpotifyClient } from '@/lib/spotify/client';
+import type { SpotifyTrack } from '@/types/spotify';
+import type { NavidromeNativeSong } from '@/types/navidrome';
+import type { TrackExportStatus } from '@/lib/export/track-export-cache';
+import { trackKey } from '@/lib/spotify/track-identity';
 
-const orchestrator = vi.hoisted(() => ({ matchTracks: vi.fn() }))
-
-vi.mock('./orchestrator', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./orchestrator')>()),
-  matchTracks: orchestrator.matchTracks,
-}))
-
-const buildTrack = (id: string): SpotifyTrack => ({
+const makeTrack = (id: string): SpotifyTrack => ({
   id,
-  name: `Title ${id}`,
+  name: `Song ${id}`,
   uri: `spotify:track:${id}`,
-  artists: [{ id: `artist-${id}`, name: `Artist ${id}` }],
-  album: { id: `album-${id}`, name: `Album ${id}` },
-  duration_ms: 180000,
-  external_ids: {},
-})
+  artists: [{ id: 'artist-1', name: 'Artist' }],
+  album: { id: 'album-1', name: 'Album' },
+  duration_ms: 200000,
+  external_ids: { isrc: `ISRC${id}` },
+});
 
-const cachedStatus = (track: SpotifyTrack, status: MatchStatus): TrackExportStatus => ({
-  spotifyTrackId: track.id ?? '',
-  ...(status === 'unmatched' ? {} : { navidromeSongId: `navidrome-${track.id}` }),
+const makeCachedStatus = (
+  navidromeSongId: string | undefined,
+  status: TrackExportStatus['status'] = 'matched',
+): TrackExportStatus => ({
+  spotifyTrackId: 'unused',
+  navidromeSongId,
   status,
   matchStrategy: status === 'unmatched' ? 'none' : 'isrc',
   matchScore: status === 'unmatched' ? 0 : 1,
-  matchedAt: '2026-12-01T00:00:00.000Z',
-})
+  matchedAt: '2026-01-01T00:00:00.000Z',
+});
 
-const freshMatch = (track: SpotifyTrack, status: MatchStatus): TrackMatch => ({
-  spotifyTrack: track,
-  ...(status === 'unmatched' ? {} : { navidromeSong: { id: `navidrome-${track.id}`, title: track.name, artist: '', album: '', duration: 180 } }),
-  matchScore: status === 'unmatched' ? 0 : 1,
-  matchStrategy: status === 'unmatched' ? 'none' : 'isrc',
-  status,
-  trackKey: trackKey(track),
-})
+const liveSongFor = (track: SpotifyTrack): NavidromeNativeSong => ({
+  id: `live-${track.id}`,
+  title: track.name,
+  artist: 'Artist',
+  artistId: 'artist-1',
+  album: 'Album',
+  albumId: 'album-1',
+  duration: 200,
+  isrc: [track.external_ids.isrc ?? ''],
+});
 
-const matchedTrackIds = (): (string | null)[] =>
-  orchestrator.matchTracks.mock.calls.flatMap((call) => (call[1] as SpotifyTrack[]).map((track) => track.id))
-
-const matcher = createBatchMatcher({} as SpotifyClient, {} as NavidromeApiClient)
-
-const sent = buildTrack('sent')
-const notSent = buildTrack('not-sent')
-const matchedBefore = buildTrack('matched-before')
-
-const cache: Record<string, TrackExportStatus> = {
-  [trackKey(sent)]: cachedStatus(sent, 'unmatched'),
-  [trackKey(notSent)]: cachedStatus(notSent, 'unmatched'),
-  [trackKey(matchedBefore)]: cachedStatus(matchedBefore, 'matched'),
+interface FakeNavidromeClient {
+  getAvailableSongIds: ReturnType<typeof vi.fn>;
+  searchByTitle: ReturnType<typeof vi.fn>;
+  searchByTitleAndArtist: ReturnType<typeof vi.fn>;
 }
 
-const matchAll = (status: MatchStatus): void => {
-  orchestrator.matchTracks.mockImplementation(async (_client: unknown, tracks: SpotifyTrack[]) =>
-    tracks.map((track) => freshMatch(track, status)),
-  )
-}
+const makeNavidromeClient = (
+  tracks: SpotifyTrack[],
+  getAvailableSongIds: (songIds: string[]) => Promise<Set<string>>,
+): FakeNavidromeClient => ({
+  getAvailableSongIds: vi.fn(getAvailableSongIds),
+  searchByTitle: vi.fn((title: string) =>
+    Promise.resolve(tracks.filter((track) => track.name === title).map(liveSongFor))),
+  searchByTitleAndArtist: vi.fn(() => Promise.resolve([])),
+});
 
-beforeEach(() => {
-  orchestrator.matchTracks.mockReset()
-  matchAll('matched')
-})
+const makeMatcher = (navidromeClient: FakeNavidromeClient): DefaultBatchMatcher =>
+  new DefaultBatchMatcher({} as SpotifyClient, navidromeClient as unknown as NavidromeApiClient);
 
-describe('DefaultBatchMatcher.matchTracksDifferential', () => {
-  it('matches a cached unmatched track again when its key is to be rechecked', async () => {
-    await matcher.matchTracksDifferential([sent, notSent, matchedBefore], cache, {
-      recheckUnmatchedKeys: new Set([trackKey(sent)]),
-    })
+describe('DefaultBatchMatcher.matchTracksDifferential cached id verification', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
-    expect(matchedTrackIds()).toEqual(['sent'])
-  })
+  it('reuses a cached match whose navidrome song is still available', async () => {
+    const track = makeTrack('a');
+    const navidromeClient = makeNavidromeClient([track], () => Promise.resolve(new Set(['cached-a'])));
 
-  it('returns the rechecked track as a new track', async () => {
-    const result = await matcher.matchTracksDifferential([sent, notSent], cache, {
-      recheckUnmatchedKeys: new Set([trackKey(sent)]),
-    })
+    const result = await makeMatcher(navidromeClient).matchTracksDifferential(
+      [track],
+      { [trackKey(track)]: makeCachedStatus('cached-a') },
+    );
 
-    expect(result.newTracks).toEqual([sent])
-  })
+    expect({ songId: result.matches[0].navidromeSong?.id, newTracks: result.newTracks }).toEqual({
+      songId: 'cached-a',
+      newTracks: [],
+    });
+  });
 
-  it('reports the fresh match of a rechecked track', async () => {
-    const result = await matcher.matchTracksDifferential([sent, notSent], cache, {
-      recheckUnmatchedKeys: new Set([trackKey(sent)]),
-    })
+  it('re-matches a cached track whose navidrome song is no longer available', async () => {
+    const track = makeTrack('a');
+    const navidromeClient = makeNavidromeClient([track], () => Promise.resolve(new Set()));
 
-    expect(result.matches.map((match) => [match.spotifyTrack.id, match.status])).toEqual([
-      ['sent', 'matched'],
-      ['not-sent', 'unmatched'],
-    ])
-  })
+    const result = await makeMatcher(navidromeClient).matchTracksDifferential(
+      [track],
+      { [trackKey(track)]: makeCachedStatus('dead-a') },
+    );
 
-  it('keeps reporting a rechecked track as unmatched when Navidrome still lacks it', async () => {
-    matchAll('unmatched')
+    expect({ songId: result.matches[0].navidromeSong?.id, newTracks: result.newTracks }).toEqual({
+      songId: 'live-a',
+      newTracks: [track],
+    });
+  });
 
-    const result = await matcher.matchTracksDifferential([sent], cache, {
-      recheckUnmatchedKeys: new Set([trackKey(sent)]),
-    })
+  it('counts the cached tracks whose navidrome songs are no longer available', async () => {
+    const tracks = [makeTrack('a'), makeTrack('b'), makeTrack('c')];
+    const navidromeClient = makeNavidromeClient(tracks, () => Promise.resolve(new Set(['cached-b'])));
 
-    expect(result.matches.map((match) => match.status)).toEqual(['unmatched'])
-  })
+    const result = await makeMatcher(navidromeClient).matchTracksDifferential(
+      tracks,
+      Object.fromEntries(tracks.map((track) => [trackKey(track), makeCachedStatus(`cached-${track.id}`)])),
+    );
 
-  it('uses the cache for a matched track even when its key is to be rechecked', async () => {
-    await matcher.matchTracksDifferential([matchedBefore], cache, {
-      recheckUnmatchedKeys: new Set([trackKey(matchedBefore)]),
-    })
+    expect(result.staleCachedTrackCount).toBe(2);
+  });
 
-    expect(orchestrator.matchTracks).not.toHaveBeenCalled()
-  })
+  it('verifies only the song ids of cached matched and ambiguous tracks', async () => {
+    const tracks = [makeTrack('a'), makeTrack('b'), makeTrack('c')];
+    const navidromeClient = makeNavidromeClient(tracks, (songIds) => Promise.resolve(new Set(songIds)));
 
-  it('uses the cache for every cached track when nothing is to be rechecked', async () => {
-    await matcher.matchTracksDifferential([sent, notSent, matchedBefore], cache)
+    await makeMatcher(navidromeClient).matchTracksDifferential(tracks, {
+      [trackKey(tracks[0])]: makeCachedStatus('cached-a'),
+      [trackKey(tracks[1])]: makeCachedStatus('cached-b', 'ambiguous'),
+      [trackKey(tracks[2])]: makeCachedStatus(undefined, 'unmatched'),
+    });
 
-    expect(orchestrator.matchTracks).not.toHaveBeenCalled()
-  })
-})
+    expect(navidromeClient.getAvailableSongIds).toHaveBeenCalledWith(['cached-a', 'cached-b'], undefined);
+  });
+
+  it('skips verification when no cached track has a song id', async () => {
+    const track = makeTrack('a');
+    const navidromeClient = makeNavidromeClient([track], () => Promise.resolve(new Set()));
+
+    await makeMatcher(navidromeClient).matchTracksDifferential(
+      [track],
+      { [trackKey(track)]: makeCachedStatus(undefined, 'unmatched') },
+    );
+
+    expect(navidromeClient.getAvailableSongIds).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the cached matches when verification fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const track = makeTrack('a');
+    const navidromeClient = makeNavidromeClient([track], () => Promise.reject(new Error('HTTP error: 500')));
+
+    const result = await makeMatcher(navidromeClient).matchTracksDifferential(
+      [track],
+      { [trackKey(track)]: makeCachedStatus('cached-a') },
+    );
+
+    expect({ songId: result.matches[0].navidromeSong?.id, staleCachedTrackCount: result.staleCachedTrackCount }).toEqual({
+      songId: 'cached-a',
+      staleCachedTrackCount: 0,
+    });
+  });
+
+  it('logs a warning when verification fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const track = makeTrack('a');
+    const navidromeClient = makeNavidromeClient([track], () => Promise.reject(new Error('HTTP error: 500')));
+
+    await makeMatcher(navidromeClient).matchTracksDifferential(
+      [track],
+      { [trackKey(track)]: makeCachedStatus('cached-a') },
+    );
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not verify cached Navidrome song IDs'), expect.any(Error));
+  });
+
+  it('propagates an abort during verification', async () => {
+    const track = makeTrack('a');
+    const navidromeClient = makeNavidromeClient(
+      [track],
+      () => Promise.reject(new DOMException('Export was cancelled', 'AbortError')),
+    );
+
+    await expect(makeMatcher(navidromeClient).matchTracksDifferential(
+      [track],
+      { [trackKey(track)]: makeCachedStatus('cached-a') },
+    )).rejects.toThrow('Export was cancelled');
+  });
+});

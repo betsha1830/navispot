@@ -7,6 +7,17 @@ import {
 } from '../../types/navidrome';
 import { stripTitleSuffix } from '@/lib/matching/fuzzy';
 
+type NativeQueryParams = Record<string, string | number | string[] | undefined>;
+
+export const SONG_ID_VERIFICATION_BATCH_SIZE = 100;
+
+/**
+ * Navidrome 0.55+ keeps deleted or moved files in its library flagged as
+ * missing; they must never be matched or written into playlists.
+ */
+const excludeMissingSongs = (songs: NavidromeNativeSong[]): NavidromeNativeSong[] =>
+  songs.filter((song) => song.missing !== true);
+
 export interface ExportMetadata {
   spotifyPlaylistId: string;
   navidromePlaylistId?: string;
@@ -116,11 +127,15 @@ export class NavidromeApiClient {
     }
   }
 
-  private _buildNativeUrl(endpoint: string, params: Record<string, string | number | undefined> = {}): string {
+  private _buildNativeUrl(endpoint: string, params: NativeQueryParams = {}): string {
     const searchParams = new URLSearchParams();
 
     Object.entries(params).forEach(([key, value]) => {
       if (value === undefined) return;
+      if (Array.isArray(value)) {
+        value.forEach((entry) => searchParams.append(key, entry));
+        return;
+      }
       searchParams.set(key, String(value));
     });
 
@@ -184,7 +199,7 @@ export class NavidromeApiClient {
     }
   }
 
-  private async _makeNativeRequest<T>(endpoint: string, params: Record<string, string | number | undefined> = {}, signal?: AbortSignal): Promise<T> {
+  private async _makeNativeRequest<T>(endpoint: string, params: NativeQueryParams = {}, signal?: AbortSignal): Promise<T> {
     await this._ensureAuthenticated();
 
     const url = this._buildNativeUrl(endpoint, params);
@@ -475,14 +490,16 @@ export class NavidromeApiClient {
 
   async searchByQuery(query: string, options?: SearchOptions, signal?: AbortSignal): Promise<NavidromeNativeSong[]> {
     const allSongs: NavidromeNativeSong[] = [];
+    let fetchedCount = 0;
     let start = options?._start || 0;
     const end = options?._end || 50;
     const limit = end - start;
 
     while (true) {
-      const params: Record<string, string | number | undefined> = {
+      const params: NativeQueryParams = {
         _start: start,
         _end: start + limit,
+        missing: 'false',
       };
 
       if (options?.artistId) {
@@ -510,11 +527,10 @@ export class NavidromeApiClient {
         items = response.items;
       }
 
-      if (items.length > 0) {
-        allSongs.push(...items);
-      }
+      fetchedCount += items.length;
+      allSongs.push(...excludeMissingSongs(items));
 
-      if (allSongs.length >= this._totalCount || items.length === 0) {
+      if (fetchedCount >= this._totalCount || items.length === 0) {
         break;
       }
 
@@ -522,6 +538,31 @@ export class NavidromeApiClient {
     }
 
     return allSongs;
+  }
+
+  /**
+   * Returns the subset of the given song IDs that still exist in Navidrome and
+   * are not flagged as missing. IDs are checked in batches of
+   * SONG_ID_VERIFICATION_BATCH_SIZE to keep request URLs short.
+   *
+   * @throws when any verification request fails, so callers can decide how to fall back
+   */
+  async getAvailableSongIds(songIds: string[], signal?: AbortSignal): Promise<Set<string>> {
+    const uniqueSongIds = [...new Set(songIds)];
+    const availableSongIds = new Set<string>();
+
+    for (let offset = 0; offset < uniqueSongIds.length; offset += SONG_ID_VERIFICATION_BATCH_SIZE) {
+      const batch = uniqueSongIds.slice(offset, offset + SONG_ID_VERIFICATION_BATCH_SIZE);
+      const response = await this._makeNativeRequest<NavidromeSearchResponse | NavidromeNativeSong[]>(
+        '/api/song',
+        { id: batch, missing: 'false', _start: 0, _end: batch.length },
+        signal,
+      );
+      const items = Array.isArray(response) ? response : response.items ?? [];
+      excludeMissingSongs(items).forEach((song) => availableSongIds.add(song.id));
+    }
+
+    return availableSongIds;
   }
 
   async getAllSongsByArtist(artistId: string): Promise<NavidromeNativeSong[]> {
@@ -569,19 +610,16 @@ export class NavidromeApiClient {
 
   async getSongByTitle(title: string): Promise<NavidromeNativeSong | null> {
     try {
-      const params: Record<string, string | number | undefined> = {
+      const params: NativeQueryParams = {
         title: title,
         _start: 0,
         _end: 1,
+        missing: 'false',
       };
 
       const response = await this._makeNativeRequest<NavidromeNativeSong[]>('/api/song', params);
 
-      if (Array.isArray(response) && response.length > 0) {
-        return response[0];
-      }
-
-      return null;
+      return Array.isArray(response) ? excludeMissingSongs(response)[0] ?? null : null;
     } catch {
       return null;
     }

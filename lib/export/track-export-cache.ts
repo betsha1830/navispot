@@ -141,6 +141,13 @@ export function isPlaylistUpToDate(data: PlaylistExportData | PlaylistExportData
   return data.spotifySnapshotId === currentSourceId;
 }
 
+/**
+ * A playlist whose source is unchanged still needs re-exporting when any of
+ * its cached Navidrome song IDs have gone stale (deleted, moved or missing).
+ */
+export const isPlaylistStillUpToDate = (sourceUnchanged: boolean, staleCachedTrackCount: number): boolean =>
+  sourceUnchanged && staleCachedTrackCount === 0;
+
 export function isPlaylistUpToDateV1(data: PlaylistExportData, currentSnapshotId: string): boolean {
   return data.spotifySnapshotId === currentSnapshotId;
 }
