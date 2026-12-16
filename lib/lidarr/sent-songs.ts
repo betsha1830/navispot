@@ -46,18 +46,6 @@ export const addSentSongs = (trackKeys: string[], now: number = Date.now()): voi
 }
 
 /**
- * Forgets the given track keys, for songs that have since matched in Navidrome.
- */
-export const removeSentSongs = (trackKeys: string[], now: number = Date.now()): void => {
-  if (trackKeys.length === 0) return
-  const removedKeys = new Set(trackKeys)
-
-  writeSentSongTimes(
-    Object.fromEntries(Object.entries(readSentSongTimes(now)).filter(([trackKey]) => !removedKeys.has(trackKey))),
-  )
-}
-
-/**
  * Returns the keys of sent songs that matched (or matched ambiguously) in Navidrome.
  */
 export const foundSentSongKeys = (matches: TrackMatch[], sentSongKeys: ReadonlySet<string>): string[] =>

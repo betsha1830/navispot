@@ -6,7 +6,6 @@ import {
   addSentSongs,
   foundSentSongKeys,
   loadSentSongKeys,
-  removeSentSongs,
 } from './sent-songs'
 
 const STORAGE_KEY = 'navispot-lidarr-sent-songs'
@@ -41,14 +40,6 @@ describe('sent songs', () => {
     addSentSongs(['spotify:track:b'], now + DAY_MS)
 
     expect(loadSentSongKeys(now + DAY_MS)).toEqual(new Set(['spotify:track:a', 'spotify:track:b']))
-  })
-
-  it('removes only the given keys', () => {
-    addSentSongs(['spotify:track:a', 'spotify:track:b'], now)
-
-    removeSentSongs(['spotify:track:a'], now)
-
-    expect(loadSentSongKeys(now)).toEqual(new Set(['spotify:track:b']))
   })
 
   it(`ignores keys sent more than ${SENT_SONG_MAX_AGE_DAYS} days ago`, () => {

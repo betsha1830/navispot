@@ -6,7 +6,7 @@ import { spotifyClient } from "@/lib/spotify/client"
 import { NavidromeApiClient, parseExportMetadata } from "@/lib/navidrome/client"
 import { SpotifyPlaylist, SpotifyTrack } from "@/types/spotify"
 import { songIdentity } from "@/lib/dashboard/song-identity"
-import { foundSentSongKeys, loadSentSongKeys, removeSentSongs } from "@/lib/lidarr/sent-songs"
+import { foundSentSongKeys, loadSentSongKeys } from "@/lib/lidarr/sent-songs"
 import { PlaylistTable } from "@/components/Dashboard/PlaylistTable"
 import { ExportLayoutManager } from "@/components/Dashboard/ExportLayoutManager"
 import { error as logError } from "@/lib/support/debug-log"
@@ -1016,9 +1016,8 @@ export function Dashboard() {
       }
 
       // Songs sent to Lidarr are matched again even when cached as unmatched,
-      // and forgotten once an export that found them in Navidrome succeeds.
+      // until they expire, since the same song can sit in several playlists.
       const sentSongKeys = loadSentSongKeys()
-      const exportedSentSongKeys = new Set<string>()
 
       for (let i = 0; i < itemsToExport.length; i++) {
         const item = itemsToExport[i]
@@ -1706,8 +1705,6 @@ export function Dashboard() {
           }
         }
 
-        itemFoundSentSongKeys.forEach((key) => exportedSentSongKeys.add(key))
-
         setSelectedPlaylistsStats((prev) =>
           prev.map((stat, idx) =>
             idx === i
@@ -1729,7 +1726,6 @@ export function Dashboard() {
         }
       }
 
-      removeSentSongs([...exportedSentSongKeys])
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Export failed"
       logError('export failed:', err)

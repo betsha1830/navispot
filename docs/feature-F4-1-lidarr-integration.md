@@ -50,7 +50,7 @@ All upstream calls time out after 10 seconds.
 
 A re-export normally reuses each track's cached match status, so a song cached as unmatched would stay unmatched after Lidarr downloads it. To avoid that, the dialog records the songs of every row whose release `request` reports as `requested` or `already-requested` (all songs in a grouped row), keyed by the same track key the matcher and export cache use (`trackKey` from `lib/spotify/track-identity.ts`, carried as `spotifyTrackId` by `songIdentity`). They are stored in the browser under `navispot-lidarr-sent-songs` (`lib/lidarr/sent-songs.ts`) with the time sent; entries older than 90 days are dropped, and missing or corrupt storage reads as empty.
 
-On export the Dashboard passes these keys to `matchTracksDifferential` as `recheckUnmatchedKeys`. A track cached as `unmatched` whose key is in the set is matched against Navidrome again; every other cached track is reused as before. When a sent song now matches, the playlist is no longer treated as unchanged (so it is updated even if its Spotify snapshot is the same), and once the export run finishes the song is removed from the set. A song still unmatched stays in the set for the next export.
+On export the Dashboard passes these keys to `matchTracksDifferential` as `recheckUnmatchedKeys`. A track cached as `unmatched` whose key is in the set is matched against Navidrome again; every other cached track is reused as before. When a sent song now matches, the playlist is no longer treated as unchanged (so it is updated even if its Spotify snapshot is the same). Songs stay in the set until they expire after 90 days, because the same song can be in several playlists; a key only causes a recheck where a playlist's cache still says unmatched.
 
 ### Settings
 
