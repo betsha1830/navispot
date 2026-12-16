@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { songIdentity } from './song-identity'
+import { trackKey } from '@/lib/spotify/track-identity'
 import type { SpotifyTrack } from '@/types/spotify'
 
 const buildTrack = (overrides: Partial<SpotifyTrack> = {}): SpotifyTrack =>
@@ -11,6 +12,12 @@ const buildTrack = (overrides: Partial<SpotifyTrack> = {}): SpotifyTrack =>
   }) as SpotifyTrack
 
 describe('songIdentity', () => {
+  it('identifies the song by the same track key the matcher uses', () => {
+    const track = buildTrack({ uri: 'spotify:track:track-id' })
+
+    expect(songIdentity(track).spotifyTrackId).toBe(trackKey(track))
+  })
+
   it('uses the first artist as the primary artist', () => {
     expect(songIdentity(buildTrack()).primaryArtist).toBe('First Artist')
   })

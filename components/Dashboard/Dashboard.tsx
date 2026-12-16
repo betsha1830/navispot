@@ -696,7 +696,6 @@ export function Dashboard() {
               }
 
               const songs: Song[] = tracks.filter((t) => t != null).map((track) => ({
-                spotifyTrackId: getTrackKey(track),
                 ...songIdentity(track),
                 title: track.name,
                 album: track.album?.name || "Unknown",
@@ -1036,7 +1035,6 @@ export function Dashboard() {
           let songs: Song[] = playlistTracksCache.get(item.id) || []
           if (songs.length === 0 && "isImported" in item && item.isImported) {
             songs = item.tracks.map((t) => ({
-              spotifyTrackId: getTrackKey(t),
               ...songIdentity(t),
               title: t.name,
               artist: t.artists.map((a) => a.name).join(", "),
@@ -1838,7 +1836,6 @@ export function Dashboard() {
           const imported = importedById.get(playlist.id)
           if (imported) {
             songs = imported.tracks.map((t) => ({
-              spotifyTrackId: getTrackKey(t),
               ...songIdentity(t),
               title: t.name,
               album: t.album.name,
