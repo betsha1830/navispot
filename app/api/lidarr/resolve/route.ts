@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { lookupReleaseGroupsByIsrc } from '@/lib/musicbrainz/server-client'
-import { resolveSong } from '@/lib/lidarr/resolve'
+import { lookupReleaseGroupsByIsrcs } from '@/lib/musicbrainz/server-client'
+import { prefetchIsrcLookup, resolveSong } from '@/lib/lidarr/resolve'
 import { invalidBodyResponse, withLidarr } from '@/lib/lidarr/route-guard'
 import type { ReleaseMode, ResolveResult, SongToResolve } from '@/lib/lidarr/types'
 
@@ -50,10 +50,11 @@ export const POST = (request: NextRequest): Promise<Response> =>
       )
     }
 
+    const lookupIsrc = prefetchIsrcLookup(songs, lookupReleaseGroupsByIsrcs)
     const results: ResolveResult[] = []
 
     for (const song of songs) {
-      results.push(await resolveSong(song, { lidarr, lookupIsrc: lookupReleaseGroupsByIsrc }))
+      results.push(await resolveSong(song, { lidarr, lookupIsrc }))
     }
 
     return NextResponse.json({ results })

@@ -1,11 +1,13 @@
-import type { lookupReleaseGroupsByIsrc } from '@/lib/musicbrainz/server-client'
+import { normaliseIsrc, type MbReleaseGroup } from '@/lib/musicbrainz/server-client'
 import { buildSearchTerms, pickLidarrAlbum, pickReleaseGroup, type SearchStage } from './release-selection'
 import { LidarrError, type LidarrAlbum, type LidarrClient } from './server-client'
 import type { ReleaseType, ResolvedRelease, ResolveResult, SongToResolve } from './types'
 
+export type IsrcLookup = (isrc: string) => Promise<MbReleaseGroup[]>
+
 interface ResolverDependencies {
   lidarr: LidarrClient
-  lookupIsrc: typeof lookupReleaseGroupsByIsrc
+  lookupIsrc: IsrcLookup
 }
 
 interface Found {
@@ -137,6 +139,21 @@ const findByText = async (song: SongToResolve, { lidarr }: ResolverDependencies)
   if (!found && !hasSearched && lastFailure !== undefined) throw lastFailure
 
   return found
+}
+
+/**
+ * Starts one batched ISRC lookup for every song and returns a lookup that answers from it.
+ * When the batch fails, every lookup rejects, so each song falls back to text search.
+ */
+export const prefetchIsrcLookup = (
+  songs: SongToResolve[],
+  lookupMany: (isrcs: string[]) => Promise<Map<string, MbReleaseGroup[]>>,
+): IsrcLookup => {
+  const isrcs = songs.flatMap(({ isrc }) => (isrc ? [isrc] : []))
+  const pendingGroups = isrcs.length > 0 ? lookupMany(isrcs) : Promise.resolve(new Map<string, MbReleaseGroup[]>())
+  pendingGroups.catch((): void => undefined)
+
+  return async (isrc: string): Promise<MbReleaseGroup[]> => (await pendingGroups).get(normaliseIsrc(isrc)) ?? []
 }
 
 export const resolveSong = async (
