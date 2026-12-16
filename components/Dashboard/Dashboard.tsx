@@ -6,6 +6,7 @@ import { spotifyClient } from "@/lib/spotify/client"
 import { NavidromeApiClient, parseExportMetadata } from "@/lib/navidrome/client"
 import { SpotifyPlaylist, SpotifyTrack } from "@/types/spotify"
 import { songIdentity } from "@/lib/dashboard/song-identity"
+import { foundSentSongKeys, loadSentSongKeys, removeSentSongs } from "@/lib/lidarr/sent-songs"
 import { PlaylistTable } from "@/components/Dashboard/PlaylistTable"
 import { ExportLayoutManager } from "@/components/Dashboard/ExportLayoutManager"
 import { error as logError } from "@/lib/support/debug-log"
@@ -1014,6 +1015,11 @@ export function Dashboard() {
         fuzzyThreshold: 0.8,
       }
 
+      // Songs sent to Lidarr are matched again even when cached as unmatched,
+      // and forgotten once an export that found them in Navidrome succeeds.
+      const sentSongKeys = loadSentSongKeys()
+      const exportedSentSongKeys = new Set<string>()
+
       for (let i = 0; i < itemsToExport.length; i++) {
         const item = itemsToExport[i]
         // Owned playlists expose snapshot_id; imported public playlists
@@ -1170,7 +1176,7 @@ export function Dashboard() {
           const result = await batchMatcher.matchTracksDifferential(
             tracks,
             cachedData.tracks,
-            { ...matcherOptions, signal },
+            { ...matcherOptions, signal, recheckUnmatchedKeys: sentSongKeys },
             async (batchProgress) => {
               progress = updateProgress(progress, {
                 phase: "matching",
@@ -1289,6 +1295,10 @@ export function Dashboard() {
         }
 
         const statistics = getMatchStatistics(matches)
+        const itemFoundSentSongKeys = foundSentSongKeys(matches, sentSongKeys)
+        if (itemFoundSentSongKeys.length > 0) {
+          upToDate = false
+        }
 
         setSelectedPlaylistsStats((prev) =>
           prev.map((stat, idx) =>
@@ -1696,6 +1706,8 @@ export function Dashboard() {
           }
         }
 
+        itemFoundSentSongKeys.forEach((key) => exportedSentSongKeys.add(key))
+
         setSelectedPlaylistsStats((prev) =>
           prev.map((stat, idx) =>
             idx === i
@@ -1716,6 +1728,8 @@ export function Dashboard() {
           setIsExporting(false)
         }
       }
+
+      removeSentSongs([...exportedSentSongKeys])
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Export failed"
       logError('export failed:', err)
