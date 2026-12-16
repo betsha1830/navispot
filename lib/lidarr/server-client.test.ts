@@ -237,6 +237,26 @@ describe('createLidarrClient', () => {
     })
   })
 
+  it('never has more than six album lookups in flight across clients', async () => {
+    const pendingResponses: ((response: Response) => void)[] = []
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => void pendingResponses.push(resolve)))
+    const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+    const lookups = Array.from({ length: 10 }, (_, index) => client().lookupAlbums(`term ${index}`))
+    await flush()
+    const inFlightWhileSaturated = fetchMock.mock.calls.length
+    pendingResponses.shift()?.(jsonResponse([]))
+    await flush()
+    const inFlightAfterOneFinished = fetchMock.mock.calls.length - 1
+    while (pendingResponses.length > 0) {
+      pendingResponses.shift()?.(jsonResponse([]))
+      await flush()
+    }
+    await Promise.all(lookups)
+
+    expect([inFlightWhileSaturated, inFlightAfterOneFinished, fetchMock.mock.calls.length]).toEqual([6, 6, 10])
+  })
+
   it('maps metadata profiles to whether they allow singles and EPs', async () => {
     fetchMock.mockImplementation(async (input) => {
       const path = String(input)

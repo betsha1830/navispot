@@ -1,3 +1,4 @@
+import { createConcurrencyLimiter } from '@/lib/support/concurrency-limit'
 import type { LidarrOptions, RequestTarget } from './types'
 
 export type LidarrErrorKind = 'unreachable' | 'unauthorised' | 'not-found' | 'bad-response'
@@ -58,6 +59,9 @@ interface LidarrMetadataProfile {
 const REQUEST_TIMEOUT_MS = 10_000
 const TRANSIENT_RETRY_DELAYS_MS = [1_000]
 const TRANSIENT_STATUSES = new Set([502, 504])
+const MAX_CONCURRENT_ALBUM_LOOKUPS = 6
+
+const limitAlbumLookups = createConcurrencyLimiter(MAX_CONCURRENT_ALBUM_LOOKUPS)
 
 const sleep = (durationMs: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, durationMs))
@@ -157,7 +161,10 @@ export const createLidarrClient = (
     },
 
     lookupAlbums: (term: string): Promise<LidarrAlbum[]> =>
-      withTransientRetries(() => getJson<LidarrAlbum[]>(`/album/lookup?term=${encodeURIComponent(term)}`), delay),
+      withTransientRetries(
+        () => limitAlbumLookups(() => getJson<LidarrAlbum[]>(`/album/lookup?term=${encodeURIComponent(term)}`)),
+        delay,
+      ),
 
     addAlbum: async (album: LidarrAlbum, target: RequestTarget): Promise<void> => {
       await send('/album', {
