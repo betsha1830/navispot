@@ -1,8 +1,7 @@
 # Lidarr integration: request unmatched songs
 
 Date: 2026-12-14
-Status: Draft, awaiting approval (builder check done)
-Branch: `feat/lidarr-integration` (fork `MajorasJack/navispot`, intended as a PR to `betsha1830/navispot`)
+Status: Implemented; see [the feature doc](feature-F4-1-lidarr-integration.md) for current behaviour
 
 ## Intent
 
