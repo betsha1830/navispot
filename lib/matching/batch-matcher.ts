@@ -26,6 +26,11 @@ export interface BatchMatcherOptions {
   maxSearchResults?: number;
   concurrency?: number;
   signal?: AbortSignal;
+  /**
+   * Track keys whose cached `unmatched` status is ignored by differential matching, so those
+   * tracks are matched against Navidrome again (for example songs sent to Lidarr since).
+   */
+  recheckUnmatchedKeys?: ReadonlySet<string>;
 }
 
 export interface BatchMatchResult {
@@ -208,7 +213,7 @@ export class DefaultBatchMatcher implements BatchMatcher {
     options: BatchMatcherOptions = {},
     onProgress?: ProgressCallback
   ): Promise<{ matches: TrackMatch[]; statistics: BatchMatchResult['statistics']; newTracks: SpotifyTrack[]; cachedMatches: TrackMatch[] }> {
-    const { signal, ...matcherOptions } = options;
+    const { signal, recheckUnmatchedKeys, ...matcherOptions } = options;
     
     const orchestratorOptions: Partial<OrchestratorOptions> = {
       enableISRC: matcherOptions.enableISRC ?? defaultMatchingOptions.enableISRC,
@@ -218,12 +223,17 @@ export class DefaultBatchMatcher implements BatchMatcher {
       maxSearchResults: matcherOptions.maxSearchResults ?? defaultMatchingOptions.maxSearchResults,
     };
 
+    const usableCachedStatus = (trackKey: string): TrackExportStatus | undefined => {
+      const cachedStatus = cachedTracks[trackKey];
+      return cachedStatus?.status === 'unmatched' && recheckUnmatchedKeys?.has(trackKey) ? undefined : cachedStatus;
+    };
+
     const tracksToMatch: SpotifyTrack[] = [];
     const tracksFromCache: Array<{ track: SpotifyTrack; cachedStatus: TrackExportStatus }> = [];
 
     tracks.forEach(track => {
       const tk = getTrackKey(track);
-      const cachedStatus = cachedTracks[tk];
+      const cachedStatus = usableCachedStatus(tk);
       if (cachedStatus) {
         tracksFromCache.push({ track, cachedStatus });
       } else {
@@ -306,7 +316,7 @@ export class DefaultBatchMatcher implements BatchMatcher {
 
     tracks.forEach(track => {
       const tk = getTrackKey(track);
-      const cachedStatus = cachedTracks[tk];
+      const cachedStatus = usableCachedStatus(tk);
       if (cachedStatus) {
         const cachedMatch = cachedMatches.find(m => m.trackKey === tk);
         if (cachedMatch) {
