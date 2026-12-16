@@ -46,6 +46,12 @@ Every route except `status` requires the `X-NaviSpot-Lidarr-Code` header. The co
 
 All upstream calls time out after 10 seconds.
 
+### Re-exporting after a download
+
+A re-export normally reuses each track's cached match status, so a song cached as unmatched would stay unmatched after Lidarr downloads it. To avoid that, the dialog records the songs of every row whose release `request` reports as `requested` or `already-requested` (all songs in a grouped row), keyed by the same track key the matcher and export cache use (`trackKey` from `lib/spotify/track-identity.ts`, carried as `spotifyTrackId` by `songIdentity`). They are stored in the browser under `navispot-lidarr-sent-songs` (`lib/lidarr/sent-songs.ts`) with the time sent; entries older than 90 days are dropped, and missing or corrupt storage reads as empty.
+
+On export the Dashboard passes these keys to `matchTracksDifferential` as `recheckUnmatchedKeys`. A track cached as `unmatched` whose key is in the set is matched against Navidrome again; every other cached track is reused as before. When a sent song now matches, the playlist is no longer treated as unchanged (so it is updated even if its Spotify snapshot is the same), and once the export run finishes the song is removed from the set. A song still unmatched stays in the set for the next export.
+
 ### Settings
 
 Stored in the browser under `navispot-lidarr-settings` (`lib/settings/lidarr-settings.ts`): access code, default mode (`full-release` or `single`), root folder path, quality profile id and metadata profile id. They are edited in Settings → Lidarr.
@@ -71,7 +77,8 @@ Stored in the browser under `navispot-lidarr-settings` (`lib/settings/lidarr-set
 | `lib/lidarr/lookup-cache.ts` | Five-minute cache of Lidarr album lookups used while resolving |
 | `lib/support/ttl-cache.ts`, `lib/support/concurrency-limit.ts` | Bounded expiring cache and concurrency limiter |
 | `lib/settings/lidarr-settings.ts` | Browser-stored Lidarr settings |
-| `lib/dashboard/song-identity.ts` | Extracts the ISRC (normalised) and primary artist from a Spotify track |
+| `lib/lidarr/sent-songs.ts` | Browser-stored track keys of songs sent to Lidarr, rechecked on re-export |
+| `lib/dashboard/song-identity.ts` | Extracts the track key, ISRC (normalised) and primary artist from a Spotify track |
 | `components/LidarrRequest/LidarrRequestDialog.tsx` | Review dialog |
 | `components/LidarrRequest/LidarrRequestRow.tsx` | One song in the dialog |
 | `components/LidarrRequest/request-helpers.ts` | Dialog helpers |
@@ -79,7 +86,7 @@ Stored in the browser under `navispot-lidarr-settings` (`lib/settings/lidarr-set
 | `components/Dashboard/LidarrSettingsSection.tsx` | Settings section |
 | `components/Dashboard/unmatched-songs.ts` | Unmatched song selection |
 
-Modified: `components/Dashboard/SongsPanel.tsx` (Send to Lidarr button and dialog, and the optional `isrc` and `primaryArtist` fields on `Song`), `components/Dashboard/SettingsModal.tsx` (Lidarr section) and `components/Dashboard/Dashboard.tsx` (fills those fields from each Spotify track). The Spotify and matching types are unchanged.
+Modified: `components/Dashboard/SongsPanel.tsx` (Send to Lidarr button and dialog, and the optional `isrc` and `primaryArtist` fields on `Song`), `components/Dashboard/SettingsModal.tsx` (Lidarr section) and `components/Dashboard/Dashboard.tsx` (fills those fields from each Spotify track, and rechecks songs sent to Lidarr on export) and `lib/matching/batch-matcher.ts` (the optional `recheckUnmatchedKeys` option). The Spotify and matching types are unchanged.
 
 ## Testing
 
@@ -88,6 +95,7 @@ Vitest tests sit next to each file as `*.test.ts(x)`. Route handler and server c
 - `app/api/lidarr/routes.test.ts`: 404 when off, 401 on a bad code, validation, error mapping
 - `lib/lidarr/*.test.ts`, `lib/musicbrainz/server-client.test.ts`: config, clients, resolving, selection, grouping, requesting, rate limiting
 - `lib/settings/lidarr-settings.test.ts`, `lib/dashboard/song-identity.test.ts`
+- `lib/lidarr/sent-songs.test.ts`, `lib/matching/batch-matcher.test.ts`, `components/LidarrRequest/sent-songs-recognition.test.tsx`: storing sent songs, rechecking them on re-export, and that a song sent from the dialog is recognised by the matcher
 - `components/LidarrRequest/*.test.ts(x)`, `components/Dashboard/SettingsModal.lidarr.test.tsx`, `SongsPanel.test.tsx`, `unmatched-songs.test.ts`: dialog, settings and button behaviour
 
 Run with `npm test`.
