@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildRequestTargets,
   chunk,
+  forEachConcurrently,
   getChosenProfiles,
   isRowSendable,
   summariseLookups,
@@ -30,6 +31,45 @@ const profiles = { rootFolderPath: '/music', qualityProfileId: 3, metadataProfil
 describe('request helpers', () => {
   it('splits items into batches of the given size', () => {
     expect(chunk([1, 2, 3, 4, 5, 6, 7], 5)).toEqual([[1, 2, 3, 4, 5], [6, 7]])
+  })
+
+  it('runs at most the given number of items at once', async () => {
+    let running = 0
+    let highestRunning = 0
+
+    await forEachConcurrently([1, 2, 3, 4, 5], 2, async () => {
+      running += 1
+      highestRunning = Math.max(highestRunning, running)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      running -= 1
+    })
+
+    expect(highestRunning).toBe(2)
+  })
+
+  it('starts items in order and runs every one', async () => {
+    const started: number[] = []
+
+    await forEachConcurrently([1, 2, 3, 4, 5], 2, async (item) => void started.push(item))
+
+    expect(started).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('starts no further item once the signal is aborted', async () => {
+    const controller = new AbortController()
+    const started: number[] = []
+
+    await forEachConcurrently(
+      [1, 2, 3, 4, 5],
+      2,
+      async (item) => {
+        started.push(item)
+        if (item === 2) controller.abort()
+      },
+      controller.signal,
+    )
+
+    expect(started).toEqual([1, 2])
   })
 
   it('does not treat a row already requested as sendable', () => {

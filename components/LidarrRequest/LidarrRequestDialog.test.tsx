@@ -119,6 +119,10 @@ const callsTo = (fetchMock: ReturnType<typeof vi.fn>, url: string): unknown[][] 
 const resolveBodies = (fetchMock: ReturnType<typeof vi.fn>): SongToResolve[][] =>
   callsTo(fetchMock, '/api/lidarr/resolve').map(([, init]) => JSON.parse(String((init as RequestInit).body)).songs)
 
+const songIds = (count: number): string[] => Array.from({ length: count }, (_, index) => String(index + 1))
+
+const flushTimers = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20))
+
 const renderDialog = (songs: Song[]): ReturnType<typeof render> =>
   render(<LidarrRequestDialog songs={songs} open onClose={vi.fn()} />)
 
@@ -163,16 +167,42 @@ afterEach(() => {
 })
 
 describe('LidarrRequestDialog', () => {
-  it('resolves seven songs in two batches of five and two', async () => {
+  it('resolves 25 songs in batches of ten', async () => {
     const fetchMock = stubFetch()
 
-    renderDialog(['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id)))
+    renderDialog(songIds(25).map((id) => buildSong(id)))
     await waitForLookupToFinish()
 
-    expect(resolveBodies(fetchMock).map((batch) => batch.length)).toEqual([5, 2])
+    expect(resolveBodies(fetchMock).map((batch) => batch.length)).toEqual([10, 10, 5])
   })
 
-  it('starts no further batch after the dialog is closed during the first batch', async () => {
+  it('keeps two batches in flight at once', async () => {
+    const fetchMock = stubFetch({ resolve: () => new Promise<Response>(() => undefined) })
+
+    renderDialog(songIds(45).map((id) => buildSong(id)))
+    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(2))
+    await flushTimers()
+
+    expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(2)
+  })
+
+  it('starts the next batch as soon as one of the two in flight returns', async () => {
+    const finishers: (() => void)[] = []
+    const fetchMock = stubFetch({
+      resolve: (songs) =>
+        new Promise<Response>((resolve) => {
+          finishers.push((): void => resolve(resolvedResponse(songs, (song) => buildRelease(song.key))))
+        }),
+    })
+    renderDialog(songIds(45).map((id) => buildSong(id)))
+    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(2))
+
+    finishers[1]()
+
+    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(3))
+  })
+
+  it('starts no further batch after the dialog is closed during the first batches', async () => {
     let finishFirstBatch: (response: Response) => void = () => undefined
     const fetchMock = stubFetch({
       resolve: (songs) =>
@@ -180,22 +210,56 @@ describe('LidarrRequestDialog', () => {
           finishFirstBatch = (): void => resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
         }),
     })
-    render(<ClosableDialog songs={['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id))} />)
-    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(1))
+    render(<ClosableDialog songs={songIds(25).map((id) => buildSong(id))} />)
+    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(2))
 
     fireEvent.click(screen.getByRole('button', { name: 'Close Lidarr request' }))
     finishFirstBatch(jsonResponse({ results: [] }))
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await flushTimers()
 
-    expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(1)
+    expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(2)
   })
 
-  it('shows lookup progress while a batch is in flight', async () => {
+  it('counts both batches in flight in the lookup progress', async () => {
     stubFetch({ resolve: () => new Promise<Response>(() => undefined) })
 
-    renderDialog(['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id)))
+    renderDialog(songIds(25).map((id) => buildSong(id)))
 
-    expect(await screen.findByText('Looking up 5 of 7 songs…')).not.toBeNull()
+    expect(await screen.findByText('Looking up 20 of 25 songs…')).not.toBeNull()
+  })
+
+  it('counts the next batch in the lookup progress once a batch returns', async () => {
+    let resolveCallCount = 0
+    stubFetch({
+      resolve: (songs) => {
+        resolveCallCount += 1
+
+        return resolveCallCount === 1
+          ? Promise.resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
+          : new Promise<Response>(() => undefined)
+      },
+    })
+
+    renderDialog(songIds(25).map((id) => buildSong(id)))
+
+    expect(await screen.findByText('Looking up 25 of 25 songs…')).not.toBeNull()
+  })
+
+  it('advances the progress bar by the songs looked up', async () => {
+    let resolveCallCount = 0
+    stubFetch({
+      resolve: (songs) => {
+        resolveCallCount += 1
+
+        return resolveCallCount === 1
+          ? Promise.resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
+          : new Promise<Response>(() => undefined)
+      },
+    })
+
+    renderDialog(songIds(25).map((id) => buildSong(id)))
+
+    await waitFor(() => expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('10'))
   })
 
   it('shows a looking-up row for every song before any lookup returns', async () => {
@@ -226,17 +290,13 @@ describe('LidarrRequestDialog', () => {
       },
     })
 
-    renderDialog(['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id)))
-    await screen.findByRole('checkbox', { name: 'Request Release 5' })
+    renderDialog(songIds(12).map((id) => buildSong(id)))
+    await screen.findByRole('checkbox', { name: 'Request Release 10' })
 
     expect(checkboxLabels()).toEqual([
-      'Request Release 1',
-      'Request Release 2',
-      'Request Release 3',
-      'Request Release 4',
-      'Request Release 5',
-      'Request Title 6',
-      'Request Title 7',
+      ...songIds(10).map((id) => `Request Release ${id}`),
+      'Request Title 11',
+      'Request Title 12',
     ])
   })
 
@@ -269,9 +329,9 @@ describe('LidarrRequestDialog', () => {
       },
     })
 
-    renderDialog(['1', '2', '3', '4', '5', '6', '7'].map((id) => buildSong(id)))
+    renderDialog(songIds(12).map((id) => buildSong(id)))
 
-    expect(await screen.findByText('5 releases found')).not.toBeNull()
+    expect(await screen.findByText('10 releases found')).not.toBeNull()
   })
 
   it('looks up a track that appears in two playlists only once', async () => {
@@ -640,16 +700,16 @@ describe('LidarrRequestDialog', () => {
     expect(resolveBodies(fetchMock)[1].map((song) => song.key)).toEqual(['2'])
   })
 
-  it('retries failed songs in batches of at most five', async () => {
-    const failingKeys = ['1', '2', '3', '4', '5', '6', '7']
+  it('retries failed songs in batches of at most ten', async () => {
+    const failingKeys = songIds(12)
     const fetchMock = stubFetch({ resolve: failingFirstLookup(failingKeys) })
     renderDialog(failingKeys.map((id) => buildSong(id)))
     await waitForLookupToFinish()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry failed (7)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed (12)' }))
     await waitFor(() => expect(resolveBodies(fetchMock)).toHaveLength(4))
 
-    expect(resolveBodies(fetchMock).slice(2).map((batch) => batch.length)).toEqual([5, 2])
+    expect(resolveBodies(fetchMock).slice(2).map((batch) => batch.length)).toEqual([10, 2])
   })
 
   it('fills a retried row in place', async () => {
@@ -664,14 +724,14 @@ describe('LidarrRequestDialog', () => {
   })
 
   it('starts no further retry batch after the dialog is closed', async () => {
-    const failingKeys = ['1', '2', '3', '4', '5', '6', '7']
+    const failingKeys = songIds(25)
     const failFirst = failingFirstLookup(failingKeys)
     let resolveCallCount = 0
     let finishRetryBatch: () => void = () => undefined
     const fetchMock = stubFetch({
       resolve: (songs) => {
         resolveCallCount += 1
-        if (resolveCallCount <= 2) return failFirst(songs)
+        if (resolveCallCount <= 3) return failFirst(songs)
 
         return new Promise<Response>((resolve) => {
           finishRetryBatch = (): void => resolve(resolvedResponse(songs, (song) => buildRelease(song.key)))
@@ -680,14 +740,14 @@ describe('LidarrRequestDialog', () => {
     })
     render(<ClosableDialog songs={failingKeys.map((id) => buildSong(id))} />)
     await waitForLookupToFinish()
-    fireEvent.click(screen.getByRole('button', { name: 'Retry failed (7)' }))
-    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(3))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed (25)' }))
+    await waitFor(() => expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(5))
 
     fireEvent.click(screen.getByRole('button', { name: 'Close Lidarr request' }))
     finishRetryBatch()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await flushTimers()
 
-    expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(3)
+    expect(callsTo(fetchMock, '/api/lidarr/resolve')).toHaveLength(5)
   })
 
   it('shows how many releases are being sent on a disabled Send button', async () => {

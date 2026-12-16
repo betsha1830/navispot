@@ -9,11 +9,13 @@ import type { LidarrOptions, ReleaseMode, RequestResult, ResolveResult } from '@
 import { loadLidarrSettings } from '@/lib/settings/lidarr-settings'
 import { LidarrRequestRow } from './LidarrRequestRow'
 import {
+  RESOLVE_BATCHES_IN_FLIGHT,
   RESOLVE_BATCH_SIZE,
   buildRequestTargets,
   buildSongsToResolve,
   chunk,
   failedResults,
+  forEachConcurrently,
   getChosenProfiles,
   isRowSendable,
   isSinglesWarningNeeded,
@@ -49,7 +51,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
   const [modeOverrides, setModeOverrides] = useState<Map<string, ReleaseMode>>(new Map())
   const [results, setResults] = useState<Map<string, ResolveResult>>(new Map())
   const [progress, setProgress] = useState(() => ({
-    started: Math.min(RESOLVE_BATCH_SIZE, initialSongs.length),
+    started: Math.min(RESOLVE_BATCH_SIZE * RESOLVE_BATCHES_IN_FLIGHT, initialSongs.length),
     completed: 0,
   }))
   const [isResolving, setIsResolving] = useState(initialSongs.length > 0)
@@ -75,19 +77,23 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     )
 
     const lookUpAll = async (): Promise<void> => {
-      for (const batch of chunk(initialSongs, RESOLVE_BATCH_SIZE)) {
-        if (signal.aborted) return
-        const batchResults = await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
-          failedResults(batch, errorMessage(error, 'Lookup failed')),
-        )
-        if (signal.aborted) return
-        setResults((previous) => withResults(previous, batchResults))
-        setProgress(({ completed }) => ({
-          completed: completed + batch.length,
-          started: Math.min(completed + batch.length + RESOLVE_BATCH_SIZE, initialSongs.length),
-        }))
-      }
-      setIsResolving(false)
+      await forEachConcurrently(
+        chunk(initialSongs, RESOLVE_BATCH_SIZE),
+        RESOLVE_BATCHES_IN_FLIGHT,
+        async (batch) => {
+          const batchResults = await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
+            failedResults(batch, errorMessage(error, 'Lookup failed')),
+          )
+          if (signal.aborted) return
+          setResults((previous) => withResults(previous, batchResults))
+          setProgress(({ started, completed }) => ({
+            completed: completed + batch.length,
+            started: Math.min(started + RESOLVE_BATCH_SIZE, initialSongs.length),
+          }))
+        },
+        signal,
+      )
+      if (!signal.aborted) setIsResolving(false)
     }
     void lookUpAll()
 
@@ -119,14 +125,18 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     setBusyKeys((previous) => new Set([...previous, ...rowKeys]))
 
     const replacements: ResolveResult[] = []
-    for (const batch of chunk(rowSongs, RESOLVE_BATCH_SIZE)) {
-      if (signal?.aborted) return
-      replacements.push(
-        ...(await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
-          failedResults(batch, errorMessage(error, 'Lookup failed')),
-        )),
-      )
-    }
+    await forEachConcurrently(
+      chunk(rowSongs, RESOLVE_BATCH_SIZE),
+      RESOLVE_BATCHES_IN_FLIGHT,
+      async (batch) => {
+        replacements.push(
+          ...(await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
+            failedResults(batch, errorMessage(error, 'Lookup failed')),
+          )),
+        )
+      },
+      signal,
+    )
     if (signal?.aborted) return
 
     setResults((previous) => withResults(previous, replacements))
@@ -143,17 +153,21 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
 
     setBusyKeys((previous) => new Set([...previous, ...failedSongKeys]))
 
-    for (const batch of chunk(retriedSongs, RESOLVE_BATCH_SIZE)) {
-      if (signal?.aborted) return
-      const batchResults = await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
-        failedResults(batch, errorMessage(error, 'Lookup failed')),
-      )
-      if (signal?.aborted) return
+    await forEachConcurrently(
+      chunk(retriedSongs, RESOLVE_BATCH_SIZE),
+      RESOLVE_BATCHES_IN_FLIGHT,
+      async (batch) => {
+        const batchResults = await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
+          failedResults(batch, errorMessage(error, 'Lookup failed')),
+        )
+        if (signal?.aborted) return
 
-      const batchKeys = new Set(batch.map((song) => song.key))
-      setResults((previous) => withResults(previous, batchResults))
-      setBusyKeys((previous) => new Set([...previous].filter((key) => !batchKeys.has(key))))
-    }
+        const batchKeys = new Set(batch.map((song) => song.key))
+        setResults((previous) => withResults(previous, batchResults))
+        setBusyKeys((previous) => new Set([...previous].filter((key) => !batchKeys.has(key))))
+      },
+      signal,
+    )
   }
 
   const send = async (): Promise<void> => {

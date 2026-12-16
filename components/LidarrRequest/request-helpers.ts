@@ -10,7 +10,9 @@ import type {
 } from '@/lib/lidarr/types'
 import type { LidarrSettings } from '@/lib/settings/lidarr-settings'
 
-export const RESOLVE_BATCH_SIZE = 5
+export const RESOLVE_BATCH_SIZE = 10
+
+export const RESOLVE_BATCHES_IN_FLIGHT = 2
 
 export type ChosenProfiles = Required<Pick<LidarrSettings, 'rootFolderPath' | 'qualityProfileId' | 'metadataProfileId'>>
 
@@ -30,6 +32,26 @@ export const buildSongsToResolve = (songs: Song[], mode: ReleaseMode): SongToRes
 
 export const chunk = <T>(items: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, (index + 1) * size))
+
+/**
+ * Runs `worker` over the items with at most `concurrency` running at once, starting items in
+ * order. No further item starts once the signal is aborted.
+ */
+export const forEachConcurrently = async <T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+  signal?: AbortSignal,
+): Promise<void> => {
+  const queue = [...items]
+  const runNext = async (): Promise<void> => {
+    for (let item = queue.shift(); item !== undefined && !signal?.aborted; item = queue.shift()) {
+      await worker(item)
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, runNext))
+}
 
 export const failedResults = (songs: SongToResolve[], error: string): ResolveResult[] =>
   songs.map((song) => ({ key: song.key, release: null, foundBy: null, fellBackToAlbum: false, error }))
