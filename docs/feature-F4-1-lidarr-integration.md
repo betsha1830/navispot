@@ -32,7 +32,7 @@ When any is missing, every `/api/lidarr/*` route except `status` returns 404 and
 |-------|--------|-------------|
 | `/api/lidarr/status` | GET | Reports `enabled`, `authorised` and, for an authorised caller, `reachable` and Lidarr `version` |
 | `/api/lidarr/options` | GET | Lidarr root folders, quality profiles and metadata profiles (with whether each allows singles and EPs) |
-| `/api/lidarr/resolve` | POST | Resolves 1 to 5 songs to the release each would be requested as, one after another to respect the MusicBrainz rate limit |
+| `/api/lidarr/resolve` | POST | Resolves 1 to 25 songs concurrently to the release each would be requested as, after one batched MusicBrainz ISRC lookup |
 | `/api/lidarr/request` | POST | Sends 1 to 100 confirmed targets (release group id, root folder, quality profile, metadata profile) to Lidarr |
 
 Every route except `status` requires the `X-NaviSpot-Lidarr-Code` header. The code is trimmed, length-checked and compared with `crypto.timingSafeEqual`; a missing or wrong code returns 401. Lidarr failures map to fixed-message 502 responses and the browser never supplies a URL or host.
@@ -40,7 +40,7 @@ Every route except `status` requires the `X-NaviSpot-Lidarr-Code` header. The co
 ### Flow
 
 1. `useLidarrStatus` calls `status`; the **Send to Lidarr** button (next to **Download**) appears only when the feature is enabled and the stored access code is accepted.
-2. The user opens the dialog. Songs are sent to `resolve` in batches of up to five. The server looks each up on MusicBrainz by ISRC (at most one request per second server-wide, `NaviSpot/0.1.0 ( https://github.com/betsha1830/navispot )` User-Agent, one retry after `Retry-After` on a 503; a `Retry-After` longer than 10 seconds is not waited for and the lookup falls back to text), then matches the result against Lidarr. In Just this song mode without a matching single or EP, the server searches Lidarr again by artist and album, then album alone, and offers the full release instead, marked "fell back to album". The text lookup tries several terms in order (see the design spec), never searches the artist alone, and treats a term Lidarr fails to search (a 503) as having no results.
+2. The user opens the dialog. Songs are sent to `resolve` in batches of up to ten, two batches at a time. The server looks up every ISRC in the batch on MusicBrainz in one search of up to 25 ISRCs (`isrc:A OR isrc:B …`, paged by `offset` when needed; at most one request per second server-wide, `NaviSpot/0.1.0 ( https://github.com/betsha1830/navispot )` User-Agent, one retry after `Retry-After` on a 503; a `Retry-After` longer than 10 seconds is not waited for and the lookup falls back to text), then resolves the songs concurrently against Lidarr. At most six Lidarr album lookups run at once server-wide. ISRC results are cached in memory for 24 hours, and Lidarr lookups made while resolving for 5 minutes (cleared after every `request`, since they carry library state); both caches hold at most 2,000 entries and never cache failures. In Just this song mode without a matching single or EP, the server searches Lidarr again by artist and album, then album alone, and offers the full release instead, marked "fell back to album". The text lookup tries several terms in order (see the design spec), never searches the artist alone, and treats a term Lidarr fails to search (a 503) as having no results.
 3. The user reviews the result per song, including the release's artist, can switch between Full release and Just this song, and sees a warning when the chosen metadata profile excludes singles and EPs. Every sendable row starts ticked, including rows that fell back to an album.
 4. Nothing is sent to Lidarr until the user confirms. `request` then adds each release to Lidarr as monitored and triggers a search, returning `requested`, `already-requested` or `failed` per target.
 
@@ -67,7 +67,9 @@ Stored in the browser under `navispot-lidarr-settings` (`lib/settings/lidarr-set
 | `lib/lidarr/grouping.ts` | Groups songs by release |
 | `lib/lidarr/request.ts` | Sends targets to Lidarr |
 | `lib/lidarr/types.ts` | Shared types and the access code header name |
-| `lib/musicbrainz/server-client.ts` | Rate-limited MusicBrainz ISRC lookup |
+| `lib/musicbrainz/server-client.ts` | Rate-limited, batched and cached MusicBrainz ISRC lookup |
+| `lib/lidarr/lookup-cache.ts` | Five-minute cache of Lidarr album lookups used while resolving |
+| `lib/support/ttl-cache.ts`, `lib/support/concurrency-limit.ts` | Bounded expiring cache and concurrency limiter |
 | `lib/settings/lidarr-settings.ts` | Browser-stored Lidarr settings |
 | `lib/dashboard/song-identity.ts` | Extracts the ISRC (normalised) and primary artist from a Spotify track |
 | `components/LidarrRequest/LidarrRequestDialog.tsx` | Review dialog |
