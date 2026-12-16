@@ -6,6 +6,7 @@ import type { Song } from '@/components/Dashboard/SongsPanel'
 import { fetchLidarrOptions, requestReleases, resolveSongs } from '@/lib/lidarr/client'
 import { groupResolvedSongs, type ReviewRow } from '@/lib/lidarr/grouping'
 import type { LidarrOptions, ReleaseMode, RequestResult, ResolveResult } from '@/lib/lidarr/types'
+import { addSentSongs } from '@/lib/lidarr/sent-songs'
 import { loadLidarrSettings } from '@/lib/settings/lidarr-settings'
 import { LidarrRequestRow } from './LidarrRequestRow'
 import {
@@ -19,6 +20,7 @@ import {
   getChosenProfiles,
   isRowSendable,
   isSinglesWarningNeeded,
+  requestedSongKeys,
   rowId,
   summariseLookups,
   summariseOutcomes,
@@ -182,6 +184,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     setSendingAlbumIds(new Set(targets.map((target) => target.foreignAlbumId)))
     try {
       const requestResults = await requestReleases(targets, settings.accessCode)
+      addSentSongs(requestedSongKeys(rows, requestResults))
       const hasFailures = requestResults.some((result) => result.outcome === 'failed')
       ;(hasFailures ? showWarning : showSuccess)(summariseOutcomes(requestResults))
       if (!signal?.aborted) {

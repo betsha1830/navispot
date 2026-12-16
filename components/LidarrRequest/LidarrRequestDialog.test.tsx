@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState, type ReactElement } from 'react'
 import { LidarrRequestDialog } from './LidarrRequestDialog'
 import { saveLidarrSettings, type LidarrSettings } from '@/lib/settings/lidarr-settings'
+import { loadSentSongKeys } from '@/lib/lidarr/sent-songs'
 import type { Song } from '@/components/Dashboard/SongsPanel'
 import type {
   LidarrOptions,
@@ -536,6 +537,46 @@ describe('LidarrRequestDialog', () => {
     await waitFor(() =>
       expect(toast.showWarning).toHaveBeenCalledWith('Requested 1 release, 1 already requested, 1 failed'),
     )
+  })
+
+  it('remembers requested and already-requested songs as sent to Lidarr', async () => {
+    stubFetch({
+      request: () => [
+        { foreignAlbumId: 'release-1', outcome: 'requested' },
+        { foreignAlbumId: 'release-2', outcome: 'already-requested' },
+        { foreignAlbumId: 'release-3', outcome: 'failed' },
+      ],
+    })
+    renderDialog([buildSong('1'), buildSong('2'), buildSong('3')])
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+    await screen.findByText('Requested')
+
+    expect(loadSentSongKeys()).toEqual(new Set(['1', '2']))
+  })
+
+  it('remembers every song of a release that groups several songs', async () => {
+    stubFetch({ release: () => buildRelease('shared') })
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+    await screen.findByText('Requested')
+
+    expect(loadSentSongKeys()).toEqual(new Set(['1', '2']))
+  })
+
+  it('remembers no songs when the request fails', async () => {
+    const fetchMock = stubFetch()
+    renderDialog([buildSong('1')])
+    await waitForLookupToFinish()
+    fetchMock.mockImplementation(async () => jsonResponse({ error: { message: 'Lidarr is unreachable' } }, 502))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+    await waitFor(() => expect(toast.showError).toHaveBeenCalled())
+
+    expect(loadSentSongKeys()).toEqual(new Set())
   })
 
   it('shows an error toast when the request fails', async () => {

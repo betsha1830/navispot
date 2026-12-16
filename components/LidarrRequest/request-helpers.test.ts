@@ -5,6 +5,7 @@ import {
   forEachConcurrently,
   getChosenProfiles,
   isRowSendable,
+  requestedSongKeys,
   summariseLookups,
   summariseOutcomes,
 } from './request-helpers'
@@ -93,6 +94,28 @@ describe('request helpers', () => {
       { foreignAlbumId: 'release-1', ...profiles },
       { foreignAlbumId: 'release-2', ...profiles },
     ])
+  })
+
+  it('returns the song keys of requested and already-requested rows', () => {
+    const rows = [
+      buildRow({ foreignAlbumId: 'release-1', songs: [{ key: '1', title: 'Title 1' }, { key: '2', title: 'Title 2' }] }),
+      buildRow({ foreignAlbumId: 'release-3', songs: [{ key: '3', title: 'Title 3' }] }),
+      buildRow({ foreignAlbumId: 'release-4', songs: [{ key: '4', title: 'Title 4' }] }),
+    ]
+
+    const keys = requestedSongKeys(rows, [
+      { foreignAlbumId: 'release-1', outcome: 'requested' },
+      { foreignAlbumId: 'release-3', outcome: 'already-requested' },
+      { foreignAlbumId: 'release-4', outcome: 'failed' },
+    ])
+
+    expect(keys).toEqual(['1', '2', '3'])
+  })
+
+  it('returns no song keys for rows without a release', () => {
+    const rows = [buildRow({ foreignAlbumId: null, release: null })]
+
+    expect(requestedSongKeys(rows, [{ foreignAlbumId: 'release-1', outcome: 'requested' }])).toEqual([])
   })
 
   it('summarises request outcomes', () => {

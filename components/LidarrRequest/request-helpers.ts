@@ -88,6 +88,21 @@ export const getChosenProfiles = (settings: LidarrSettings): ChosenProfiles | nu
 export const buildRequestTargets = (foreignAlbumIds: string[], profiles: ChosenProfiles): RequestTarget[] =>
   [...new Set(foreignAlbumIds)].map((foreignAlbumId) => ({ foreignAlbumId, ...profiles }))
 
+/**
+ * Returns the keys of every song in the rows whose release Lidarr accepted or already had.
+ */
+export const requestedSongKeys = (rows: ReviewRow[], results: RequestResult[]): string[] => {
+  const acceptedAlbumIds = new Set(
+    results
+      .filter((result) => result.outcome === 'requested' || result.outcome === 'already-requested')
+      .map((result) => result.foreignAlbumId),
+  )
+
+  return rows
+    .filter((row) => row.foreignAlbumId !== null && acceptedAlbumIds.has(row.foreignAlbumId))
+    .flatMap((row) => row.songs.map((song) => song.key))
+}
+
 export const summariseOutcomes = (results: RequestResult[]): string => {
   const countOf = (outcome: RequestResult['outcome']): number =>
     results.filter((result) => result.outcome === outcome).length
