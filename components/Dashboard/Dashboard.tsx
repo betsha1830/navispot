@@ -52,6 +52,7 @@ import {
   savePlaylistExportData,
   getAllExportData,
   isPlaylistUpToDate,
+  isPlaylistStillUpToDate,
   deletePlaylistExportData,
   clearExpiredCache,
   type PlaylistExportData,
@@ -1226,6 +1227,7 @@ export function Dashboard() {
           )
           matches = result.matches
           newTracks = result.newTracks
+          upToDate = isPlaylistStillUpToDate(upToDate, result.staleCachedTrackCount)
         } else {
           matches = (
             await batchMatcher.matchTracks(
