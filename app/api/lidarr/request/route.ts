@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { clearAlbumLookupCache } from '@/lib/lidarr/lookup-cache'
 import { requestReleases } from '@/lib/lidarr/request'
 import { invalidBodyResponse, withLidarr } from '@/lib/lidarr/route-guard'
 import type { LidarrOptions, RequestTarget } from '@/lib/lidarr/types'
@@ -43,6 +44,7 @@ const matchesOptions = (target: RequestTarget, options: LidarrOptions): boolean 
 /**
  * Asks Lidarr to download each confirmed release. Every target must name a MusicBrainz
  * release group id and a root folder, quality profile and metadata profile Lidarr offers.
+ * Cached album lookups are cleared afterwards, as their library state may have changed.
  */
 export const POST = (request: NextRequest): Promise<Response> =>
   withLidarr(request, async (lidarr) => {
@@ -60,5 +62,8 @@ export const POST = (request: NextRequest): Promise<Response> =>
       return invalidBodyResponse('Every target must use a root folder, quality profile and metadata profile Lidarr offers')
     }
 
-    return NextResponse.json({ results: await requestReleases(targets, lidarr) })
+    const results = await requestReleases(targets, lidarr)
+    clearAlbumLookupCache()
+
+    return NextResponse.json({ results })
   })

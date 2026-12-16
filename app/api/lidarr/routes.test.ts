@@ -2,11 +2,18 @@
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ACCESS_CODE_HEADER } from '@/lib/lidarr/config'
+import { clearAlbumLookupCache } from '@/lib/lidarr/lookup-cache'
+import { lookupReleaseGroupsByIsrcs } from '@/lib/musicbrainz/server-client'
 import type { SongToResolve, RequestTarget } from '@/lib/lidarr/types'
 import { GET as getStatus } from './status/route'
 import { GET as getOptions } from './options/route'
 import { POST as postResolve } from './resolve/route'
 import { POST as postRequest } from './request/route'
+
+vi.mock('@/lib/musicbrainz/server-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/musicbrainz/server-client')>()),
+  lookupReleaseGroupsByIsrcs: vi.fn(),
+}))
 
 const lidarrUrl = 'http://lidarr.internal:8686'
 const apiKey = 'stubbed-lidarr-api-key-123'
@@ -103,6 +110,8 @@ beforeEach(() => {
   vi.stubEnv('LIDARR_ACCESS_CODE', accessCode)
   fetchMock = vi.fn<typeof fetch>(healthyLidarr)
   vi.stubGlobal('fetch', fetchMock)
+  vi.mocked(lookupReleaseGroupsByIsrcs).mockReset().mockResolvedValue(new Map())
+  clearAlbumLookupCache()
 })
 
 afterEach(() => {
@@ -110,6 +119,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+const lookupCalls = (): unknown[] =>
+  fetchMock.mock.calls.filter(([input]) => new URL(String(input)).pathname === '/api/v1/album/lookup')
 
 const stubLidarrDisabled = (): void => {
   vi.stubEnv('LIDARR_URL', '')
@@ -262,7 +274,7 @@ describe('POST /api/lidarr/resolve', () => {
     })
   })
 
-  it('resolves songs one after another in request order', async () => {
+  it('returns results in request order', async () => {
     const response = await postResolve(
       resolveRequest({ songs: [buildSong({ key: 'first' }), buildSong({ key: 'second' })] }),
     )
@@ -270,12 +282,90 @@ describe('POST /api/lidarr/resolve', () => {
     expect((await response.json()).results.map(({ key }: { key: string }) => key)).toEqual(['first', 'second'])
   })
 
-  it('returns 400 for six songs', async () => {
-    const songs = Array.from({ length: 6 }, (_, index) => buildSong({ key: `song-${index}` }))
+  it('accepts 25 songs', async () => {
+    const songs = Array.from({ length: 25 }, (_, index) => buildSong({ key: `song-${index}` }))
+
+    const response = await postResolve(resolveRequest({ songs }))
+
+    expect(response.status).toBe(200)
+  })
+
+  it('returns 400 for 26 songs', async () => {
+    const songs = Array.from({ length: 26 }, (_, index) => buildSong({ key: `song-${index}` }))
 
     const response = await postResolve(resolveRequest({ songs }))
 
     expect(response.status).toBe(400)
+  })
+
+  it('looks songs up in Lidarr concurrently', async () => {
+    const pendingLookups: (() => void)[] = []
+    fetchMock.mockImplementation(
+      (input) => new Promise<Response>((resolve) => void pendingLookups.push(() => void healthyLidarr(input).then(resolve))),
+    )
+    const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+    const songs = ['first', 'second', 'third'].map((key) => buildSong({ key, album: `Album ${key}` }))
+
+    const response = postResolve(resolveRequest({ songs }))
+    await flush()
+    const lookupsInFlight = pendingLookups.length
+    while (pendingLookups.length > 0) {
+      pendingLookups.shift()?.()
+      await flush()
+    }
+    await response
+
+    expect(lookupsInFlight).toBe(3)
+  })
+
+  it('looks up every ISRC of the request in one MusicBrainz batch', async () => {
+    const songs = [
+      buildSong({ key: 'first', isrc: 'GBAYE0601498' }),
+      buildSong({ key: 'second' }),
+      buildSong({ key: 'third', isrc: 'USUM71703861' }),
+    ]
+
+    await postResolve(resolveRequest({ songs }))
+
+    expect(vi.mocked(lookupReleaseGroupsByIsrcs).mock.calls).toEqual([[['GBAYE0601498', 'USUM71703861']]])
+  })
+
+  it('resolves by ISRC from the batch result', async () => {
+    vi.mocked(lookupReleaseGroupsByIsrcs).mockResolvedValue(
+      new Map([['GBAYE0601498', [{ id: albumId, title: 'Discovery', primaryType: 'Album' as const }]]]),
+    )
+
+    const response = await postResolve(resolveRequest({ songs: [buildSong({ isrc: 'GBAYE0601498' })] }))
+
+    expect((await response.json()).results[0]).toMatchObject({ foundBy: 'isrc', release: { foreignAlbumId: albumId } })
+  })
+
+  it('falls back to text search for every song when the ISRC batch fails', async () => {
+    vi.mocked(lookupReleaseGroupsByIsrcs).mockRejectedValue(new Error('MusicBrainz is unavailable'))
+    const songs = [buildSong({ key: 'first', isrc: 'GBAYE0601498' }), buildSong({ key: 'second', isrc: 'USUM71703861' })]
+
+    const response = await postResolve(resolveRequest({ songs }))
+
+    expect((await response.json()).results.map(({ foundBy }: { foundBy: string }) => foundBy)).toEqual(['text', 'text'])
+  })
+
+  it('answers a repeated lookup from the cache', async () => {
+    await postResolve(resolveRequest({ songs: [buildSong()] }))
+    const lookupsAfterFirstResolve = lookupCalls().length
+
+    await postResolve(resolveRequest({ songs: [buildSong()] }))
+
+    expect(lookupCalls()).toHaveLength(lookupsAfterFirstResolve)
+  })
+
+  it('asks Lidarr again after a release is requested', async () => {
+    await postResolve(resolveRequest({ songs: [buildSong()] }))
+    await postRequest(requestRequest({ targets: [buildTarget()] }))
+    const lookupsBeforeResolvingAgain = lookupCalls().length
+
+    await postResolve(resolveRequest({ songs: [buildSong()] }))
+
+    expect(lookupCalls().length).toBeGreaterThan(lookupsBeforeResolvingAgain)
   })
 
   it.each<[string, unknown]>([

@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { lookupReleaseGroupsByIsrcs } from '@/lib/musicbrainz/server-client'
+import { withCachedAlbumLookups } from '@/lib/lidarr/lookup-cache'
 import { prefetchIsrcLookup, resolveSong } from '@/lib/lidarr/resolve'
 import { invalidBodyResponse, withLidarr } from '@/lib/lidarr/route-guard'
-import type { ReleaseMode, ResolveResult, SongToResolve } from '@/lib/lidarr/types'
+import type { ReleaseMode, SongToResolve } from '@/lib/lidarr/types'
 
 export const dynamic = 'force-dynamic'
 
-const MAX_SONGS = 5
+const MAX_SONGS = 25
 
 const RELEASE_MODES: readonly unknown[] = ['full-release', 'single'] satisfies ReleaseMode[]
 
@@ -37,8 +38,9 @@ const parseSongs = (body: unknown): SongToResolve[] | null => {
 }
 
 /**
- * Resolves up to five songs to the Lidarr release each would be requested as, one after another
- * so the MusicBrainz rate limit is respected.
+ * Resolves up to 25 songs to the Lidarr release each would be requested as. Their ISRCs are
+ * looked up on MusicBrainz in one batch, then the songs are resolved concurrently; Lidarr
+ * lookups are cached and limited server-wide.
  */
 export const POST = (request: NextRequest): Promise<Response> =>
   withLidarr(request, async (lidarr) => {
@@ -50,12 +52,10 @@ export const POST = (request: NextRequest): Promise<Response> =>
       )
     }
 
-    const lookupIsrc = prefetchIsrcLookup(songs, lookupReleaseGroupsByIsrcs)
-    const results: ResolveResult[] = []
-
-    for (const song of songs) {
-      results.push(await resolveSong(song, { lidarr, lookupIsrc }))
+    const dependencies = {
+      lidarr: withCachedAlbumLookups(lidarr),
+      lookupIsrc: prefetchIsrcLookup(songs, lookupReleaseGroupsByIsrcs),
     }
 
-    return NextResponse.json({ results })
+    return NextResponse.json({ results: await Promise.all(songs.map((song) => resolveSong(song, dependencies))) })
   })
