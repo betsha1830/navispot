@@ -14,6 +14,28 @@ const failureMessageFor = (error: unknown): string => {
   return UNEXPECTED_RESPONSE_MESSAGE
 }
 
+const albumLocks = new Map<string, Promise<void>>()
+
+/**
+ * Runs the task once every earlier task for the same album has settled, so that work on one
+ * album never interleaves within this server process. Tasks for different albums run
+ * independently. The lock is removed once the last queued task for the album settles.
+ */
+const withAlbumLock = async <T>(foreignAlbumId: string, task: () => Promise<T>): Promise<T> => {
+  const queuedTask = (albumLocks.get(foreignAlbumId) ?? Promise.resolve()).then(task)
+  const settled = queuedTask.then(
+    (): void => undefined,
+    (): void => undefined,
+  )
+  albumLocks.set(foreignAlbumId, settled)
+
+  try {
+    return await queuedTask
+  } finally {
+    if (albumLocks.get(foreignAlbumId) === settled) albumLocks.delete(foreignAlbumId)
+  }
+}
+
 const requestRelease = async (target: RequestTarget, lidarr: LidarrClient): Promise<RequestResult> => {
   const { foreignAlbumId } = target
   const album = (await lidarr.lookupAlbums(`lidarr:${foreignAlbumId}`)).find(
@@ -46,6 +68,8 @@ const requestRelease = async (target: RequestTarget, lidarr: LidarrClient): Prom
  * A failing target is reported as `failed` with a fixed message and does not stop the rest.
  * When the search for an album this request just monitored fails, the album is unmonitored
  * again (best effort) so that a retry searches for it instead of reporting it as requested.
+ * Requests for the same album are serialised within this server process, so one request's
+ * rollback cannot undo another's successful request; different albums are not serialised.
  */
 export const requestReleases = async (
   targets: RequestTarget[],
@@ -55,7 +79,7 @@ export const requestReleases = async (
 
   for (const target of targets) {
     results.push(
-      await requestRelease(target, lidarr).catch(
+      await withAlbumLock(target.foreignAlbumId, () => requestRelease(target, lidarr)).catch(
         (error: unknown): RequestResult => ({
           foreignAlbumId: target.foreignAlbumId,
           outcome: 'failed',

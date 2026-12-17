@@ -1,7 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
-import { LidarrError, type LidarrAlbum, type LidarrClient } from './server-client'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LidarrAlbum, LidarrClient } from './server-client'
 import type { RequestTarget } from './types'
-import { requestReleases } from './request'
+
+let requestReleases: typeof import('./request').requestReleases
+let LidarrError: typeof import('./server-client').LidarrError
+
+beforeEach(async () => {
+  vi.resetModules()
+  ;({ requestReleases } = await import('./request'))
+  ;({ LidarrError } = await import('./server-client'))
+})
 
 const firstAlbumId = '6f4bbd6d-0b29-4a3a-9b4c-2c1b1f5e0a11'
 const secondAlbumId = '7a5ccd7e-1c3a-4b4b-8c5d-3d2c2a6f1b22'
@@ -32,6 +40,21 @@ const buildLidarr = (overrides: Partial<LidarrClient> = {}): LidarrClient => ({
   searchAlbums: vi.fn().mockResolvedValue(undefined),
   ...overrides,
 })
+
+const buildStatefulLidarr = (overrides: Partial<LidarrClient> = {}): { lidarr: LidarrClient; monitoredAlbumIds: Set<number> } => {
+  const monitoredAlbumIds = new Set<number>()
+  const lidarr = buildLidarr({
+    lookupAlbums: vi.fn(async () => [buildAlbum({ id: 42, monitored: monitoredAlbumIds.has(42) })]),
+    setMonitored: vi.fn(async (albumIds: number[], monitored: boolean) => {
+      albumIds.forEach((albumId) => (monitored ? monitoredAlbumIds.add(albumId) : monitoredAlbumIds.delete(albumId)))
+    }),
+    ...overrides,
+  })
+
+  return { lidarr, monitoredAlbumIds }
+}
+
+const unreachable = (): Error => new LidarrError('unreachable', 'Lidarr could not be reached')
 
 const lookupReturningAlbumFor = (overrides: Partial<LidarrAlbum> = {}): LidarrClient['lookupAlbums'] =>
   vi.fn(async (term: string) => [buildAlbum({ foreignAlbumId: term.replace('lidarr:', ''), ...overrides })])
@@ -155,6 +178,48 @@ describe('requestReleases', () => {
 
     expect(lidarr.searchAlbums).toHaveBeenCalledTimes(2)
     expect(retryResults).toEqual([{ foreignAlbumId: firstAlbumId, outcome: 'requested' }])
+  })
+
+  it('keeps an album monitored when a concurrent request for it succeeds after another request failed its search', async () => {
+    const { lidarr, monitoredAlbumIds } = buildStatefulLidarr({
+      searchAlbums: vi
+        .fn()
+        .mockImplementationOnce(async (): Promise<void> => {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          throw unreachable()
+        })
+        .mockResolvedValue(undefined),
+    })
+
+    const [failedResults, succeededResults] = await Promise.all([
+      requestReleases([buildTarget()], lidarr),
+      requestReleases([buildTarget()], lidarr),
+    ])
+
+    expect(failedResults).toEqual([{ foreignAlbumId: firstAlbumId, outcome: 'failed', message: 'Lidarr could not be reached' }])
+    expect(succeededResults).toEqual([{ foreignAlbumId: firstAlbumId, outcome: 'requested' }])
+    expect(monitoredAlbumIds.has(42)).toBe(true)
+  })
+
+  it('does not wait for a pending request for a different album', async () => {
+    let releaseFirstAlbum: () => void = () => undefined
+    const lidarr = buildLidarr({
+      lookupAlbums: lookupReturningAlbumFor(),
+      addAlbum: vi
+        .fn()
+        .mockImplementationOnce(() => new Promise<void>((resolve) => (releaseFirstAlbum = resolve)))
+        .mockResolvedValue(undefined),
+    })
+    const firstRequest = requestReleases([buildTarget(firstAlbumId)], lidarr)
+
+    const secondResults = await Promise.race([
+      requestReleases([buildTarget(secondAlbumId)], lidarr),
+      new Promise<string>((resolve) => setTimeout(() => resolve('blocked'), 50)),
+    ])
+
+    expect(secondResults).toEqual([{ foreignAlbumId: secondAlbumId, outcome: 'requested' }])
+    releaseFirstAlbum()
+    await firstRequest
   })
 
   it('fails only the target that throws and still requests the rest', async () => {
