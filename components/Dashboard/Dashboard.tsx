@@ -35,6 +35,8 @@ import {
 import { getMatchStatistics } from "@/lib/matching/orchestrator"
 import {
   createPlaylistExporter,
+  describeExportFailure,
+  getCacheablePlaylistId,
   PlaylistExporterOptions,
 } from "@/lib/export/playlist-exporter"
 import { createFavoritesExporter } from "@/lib/export/favorites-exporter"
@@ -1019,6 +1021,7 @@ export function Dashboard() {
       // Songs sent to Lidarr are matched again even when cached as unmatched,
       // until they expire, since the same song can sit in several playlists.
       const sentSongKeys = loadSentSongKeys()
+      let hasFailedExport = false
 
       for (let i = 0; i < itemsToExport.length; i++) {
         const item = itemsToExport[i]
@@ -1556,7 +1559,7 @@ export function Dashboard() {
           )
 
           if (i === itemsToExport.length - 1) {
-            toast.showSuccess("Export completed successfully!")
+            if (!hasFailedExport) toast.showSuccess("Export completed successfully!")
             isExportingRef.current = false
             setIsExporting(false)
           }
@@ -1627,8 +1630,14 @@ export function Dashboard() {
             },
           }
 
-          // Update cache with final export data
-          if (result.playlistId) {
+          // A failed export keeps the previous cache so the next export retries it
+          const cacheablePlaylistId = getCacheablePlaylistId(result)
+          if (!result.success) {
+            hasFailedExport = true
+            toast.showError(describeExportFailure(result))
+          }
+
+          if (cacheablePlaylistId) {
             const tracksData: Record<string, TrackExportStatus> = {}
 
             let matchedCount = 0
@@ -1676,7 +1685,7 @@ export function Dashboard() {
               spotifyPlaylistId: item.id,
               spotifySnapshotId: itemSnapshotId,
               playlistName: item.name,
-              navidromePlaylistId: result.playlistId,
+              navidromePlaylistId: cacheablePlaylistId,
               exportedAt: new Date().toISOString(),
               trackCount: tracks.length,
               tracks: tracksData,
@@ -1694,9 +1703,9 @@ export function Dashboard() {
 
             // Persist the link to the Navidrome playlist comment for cross-browser identity
             try {
-              await navidromeClient.updatePlaylistComment(result.playlistId, {
+              await navidromeClient.updatePlaylistComment(cacheablePlaylistId, {
                 spotifyPlaylistId: item.id,
-                navidromePlaylistId: result.playlistId,
+                navidromePlaylistId: cacheablePlaylistId,
                 spotifySnapshotId: itemSnapshotId,
                 exportedAt: updatedCache.exportedAt,
                 trackCount: tracks.length,
@@ -1722,7 +1731,7 @@ export function Dashboard() {
         )
 
         if (i === itemsToExport.length - 1) {
-          toast.showSuccess("Export completed successfully!")
+          if (!hasFailedExport) toast.showSuccess("Export completed successfully!")
           isExportingRef.current = false
           setIsExporting(false)
         }
