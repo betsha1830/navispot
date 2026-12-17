@@ -24,8 +24,9 @@ anyone who has not configured it.
 - A default for that choice in NaviSpot settings, overridable per row in the review.
 - Group songs that resolve to the same release so it is requested once.
 - If "Just this song" finds no single or EP, fall back to the full album.
-- Warn in the review if Lidarr's chosen metadata profile excludes Single or EP
-  release types (Lidarr would never find them).
+- Warn in the review on a single if Lidarr's chosen metadata profile excludes the
+  Single release type, and on an EP if it excludes the EP type (Lidarr would never
+  find them).
 
 ## Non-goals
 
@@ -129,7 +130,9 @@ the internal URL.
   `addOptions.searchForNewAlbum: true`. New artists are added with only this album
   monitored.
 - Already in Lidarr but unmonitored: `PUT /api/v1/album/monitor`, then the
-  `AlbumSearch` command (`POST /api/v1/command`).
+  `AlbumSearch` command (`POST /api/v1/command`). If the search fails, unmonitor
+  the album again (best effort) so a retry searches instead of reporting
+  "already requested".
 - Already monitored: report "already requested"; do not search again.
 - Lidarr applies an existing artist's own metadata and quality profiles, not the
   ones chosen in NaviSpot. NaviSpot's choices apply only to newly added artists.
@@ -199,7 +202,7 @@ songs it covers.
   ```
   Send to Lidarr                                         [x]
   Looking up 12 of 40 songs on MusicBrainz…  ███████░░░░░░░ (while resolving)
-  ⚠ = this row's artist's metadata profile excludes Singles/EPs
+  ⚠ = this row's artist's metadata profile excludes its type (Single or EP)
   ┌───┬──────────────────────────┬───────────────┬──────────────────────┐
   │ ☑ │ Song(s)                  │ Mode          │ Lidarr release       │
   ├───┼──────────────────────────┼───────────────┼──────────────────────┤
