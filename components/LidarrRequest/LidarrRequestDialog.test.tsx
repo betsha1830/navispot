@@ -655,6 +655,17 @@ describe('LidarrRequestDialog', () => {
     )
   })
 
+  it('remembers songs whose release is already monitored in Lidarr as sent', async () => {
+    stubFetch({
+      release: (song) => buildRelease(song.key, song.key === '1' ? { lidarrAlbumId: 9, monitored: true } : {}),
+    })
+
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+
+    expect(loadSentSongKeys()).toEqual(new Set(['1']))
+  })
+
   it('warns on an EP but not a single when the metadata profile allows only singles', async () => {
     stubFetch({
       release: (song) => buildRelease(song.key, { releaseType: song.key === '1' ? 'Single' : 'EP' }),

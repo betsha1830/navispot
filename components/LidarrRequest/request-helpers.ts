@@ -61,6 +61,12 @@ export const failedResults = (songs: SongToResolve[], error: string): ResolveRes
 export const failedRequestResults = (targets: RequestTarget[], message: string): RequestResult[] =>
   targets.map((target) => ({ foreignAlbumId: target.foreignAlbumId, outcome: 'failed', message }))
 
+/**
+ * Returns the keys of the songs whose resolved release Lidarr already monitors.
+ */
+export const monitoredSongKeys = (results: ResolveResult[]): string[] =>
+  results.filter((result) => result.release?.monitored === true).map((result) => result.key)
+
 export const rowId = (row: ReviewRow): string => row.foreignAlbumId ?? `song:${row.songs[0]?.key ?? ''}`
 
 export const isRowSendable = (row: ReviewRow, outcome?: RequestResult): boolean =>

@@ -22,6 +22,7 @@ import {
   getChosenProfiles,
   isRowSendable,
   isSinglesWarningNeeded,
+  monitoredSongKeys,
   requestedSongKeys,
   rowId,
   summariseLookups,
@@ -88,6 +89,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
           const batchResults = await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
             failedResults(batch, errorMessage(error, 'Lookup failed')),
           )
+          addSentSongs(monitoredSongKeys(batchResults))
           if (signal.aborted) return
           setResults((previous) => withResults(previous, batchResults))
           setProgress(({ started, completed }) => ({
@@ -141,6 +143,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
       },
       signal,
     )
+    addSentSongs(monitoredSongKeys(replacements))
     if (signal?.aborted) return
 
     setResults((previous) => withResults(previous, replacements))
@@ -164,6 +167,7 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
         const batchResults = await resolveSongs(batch, settings.accessCode, signal).catch((error: unknown) =>
           failedResults(batch, errorMessage(error, 'Lookup failed')),
         )
+        addSentSongs(monitoredSongKeys(batchResults))
         if (signal?.aborted) return
 
         const batchKeys = new Set(batch.map((song) => song.key))

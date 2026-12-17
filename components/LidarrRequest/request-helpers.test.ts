@@ -6,6 +6,7 @@ import {
   getChosenProfiles,
   isRowSendable,
   isSinglesWarningNeeded,
+  monitoredSongKeys,
   requestedSongKeys,
   summariseLookups,
   summariseOutcomes,
@@ -198,4 +199,16 @@ describe('request helpers', () => {
       expect(isSinglesWarningNeeded(rowOfType(releaseType), optionsWithProfile(allowsSingles, allowsEps), 4)).toBe(expected)
     },
   )
+
+  it('returns the keys of songs whose release is already monitored', () => {
+    const release = { foreignAlbumId: 'r', title: 'R', artistName: 'A', foreignArtistId: 'a', releaseType: 'Album' as const }
+
+    expect(
+      monitoredSongKeys([
+        { key: '1', release: { ...release, monitored: true }, foundBy: 'isrc', fellBackToAlbum: false },
+        { key: '2', release: { ...release, monitored: false }, foundBy: 'isrc', fellBackToAlbum: false },
+        { key: '3', release: null, foundBy: null, fellBackToAlbum: false },
+      ]),
+    ).toEqual(['1'])
+  })
 })
