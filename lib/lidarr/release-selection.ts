@@ -15,6 +15,10 @@ const BRACKETED_VERSION_PATTERN =
   /\s*[([][^)\]]*\b(?:remix|mix|edit|vip|remaster(?:ed)?|version|live|bootleg|rework|extended)\b[^)\]]*[)\]]/gi
 const DASHED_VERSION_PATTERN =
   /\s+[-–—]\s+[^-–—]*\b(?:remix|mix|edit|vip|remaster(?:ed)?|version|live|bootleg|rework|extended)\b[^-–—]*$/i
+const KEPT_VERSION_PATTERN = /\b(?:remix|vip|bootleg|rework|live|acoustic)\b|(?<!\boriginal\s+)\bmix\b/i
+const IGNORED_QUALIFIER_PATTERN =
+  /\b(?:remaster(?:ed)?|radio\s+edit|(?:single|album)\s+version|version|explicit|clean|\d{4})\b|\b(?:feat\.?|ft\.?|featuring)\s.*$/gi
+const QUALIFIER_SEPARATOR_PATTERN = /[()[\]\-–—~/]+/
 const SINGLE_LIKE_TYPES = ['single', 'ep']
 
 interface Candidate<T> {
@@ -30,14 +34,28 @@ interface Selection<T> {
   fellBackToAlbum: boolean
 }
 
+const keptVersionQualifiers = (strippedSuffix: string): string[] =>
+  strippedSuffix
+    .split(QUALIFIER_SEPARATOR_PATTERN)
+    .filter((qualifier) => KEPT_VERSION_PATTERN.test(qualifier))
+    .map((qualifier) => qualifier.replace(IGNORED_QUALIFIER_PATTERN, ' ').trim())
+
+const normaliseTitleWithoutFeatures = (title: string): string => {
+  const baseTitle = stripTitleSuffix(title)
+
+  return normalizeAlbumName([baseTitle, ...keptVersionQualifiers(title.slice(baseTitle.length))].join(' '))
+}
+
 /**
- * Normalises a title for comparison, dropping featured-artist credits (bracketed or trailing)
- * so that `Song ft. Someone` compares equal to `Song`. Version suffixes such as remix, edit or
- * VIP are kept, so they still distinguish releases.
+ * Normalises a title for comparing releases. Featured-artist credits (bracketed or trailing)
+ * are dropped, as are bracketed or dash-separated qualifiers such as remastered, radio edit,
+ * single or album version, original mix, explicit or clean, so `Song ft. Someone - Radio Edit`
+ * compares equal to `Song`. Remix, mix, VIP, bootleg, rework, live and acoustic qualifiers are
+ * kept, so `Song (VIP Remix)` and `Song - VIP Remix` stay distinct from `Song`.
  */
 export const normaliseTitle = (title: string): string =>
-  normalizeAlbumName(
-    stripTitleSuffix(title.replace(BRACKETED_FEATURE_PATTERN, '').replace(TRAILING_FEATURE_PATTERN, '')),
+  normaliseTitleWithoutFeatures(
+    title.replace(BRACKETED_FEATURE_PATTERN, '').replace(TRAILING_FEATURE_PATTERN, '').trim(),
   )
 
 /**

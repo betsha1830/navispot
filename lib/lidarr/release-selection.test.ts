@@ -47,6 +47,46 @@ describe('normaliseTitle', () => {
   })
 
   it.each([
+    'Without U (VIP Remix)',
+    'Without U - VIP Remix',
+    'Without U (Extended Mix)',
+    'Without U [Bootleg]',
+    'Without U (Rework)',
+    'Without U - Live',
+    'Without U (Acoustic)',
+  ])('keeps the version distinction in %s', (title) => {
+    expect(normaliseTitle(title)).not.toBe(normaliseTitle('Without U'))
+  })
+
+  it.each([
+    'Without U - Radio Edit',
+    'Without U (Radio Edit)',
+    'Without U (Remastered 2011)',
+    'Without U - Remastered 2011',
+    'Without U (Single Version)',
+    'Without U - Album Version',
+    'Without U (Original Mix)',
+    'Without U - Original Mix',
+    'Without U (Explicit)',
+    'Without U [Clean]',
+  ])('ignores the qualifier in %s', (title) => {
+    expect(normaliseTitle(title)).toBe(normaliseTitle('Without U'))
+  })
+
+  it.each([
+    ['Without U ft. Example (VIP Remix)', 'Without U (VIP Remix)'],
+    ['Without U ft. Example - VIP Remix', 'Without U - VIP Remix'],
+    ['Without U (feat. Example) (VIP Remix)', 'Without U (VIP Remix)'],
+    ['Without U ft. Example - VIP Remix', 'Without U (VIP Remix)'],
+  ])('ignores the featured artists in %s while keeping its version', (title, expectedTitle) => {
+    expect(normaliseTitle(title)).toBe(normaliseTitle(expectedTitle))
+  })
+
+  it('keeps a live qualifier alongside a remastered one', () => {
+    expect(normaliseTitle('Without U (Live) [Remastered 2011]')).toBe(normaliseTitle('Without U (Live)'))
+  })
+
+  it.each([
     'Without U ft. Example & Other',
     'Without U feat. Example',
     'Without U featuring Example',
@@ -126,6 +166,40 @@ describe('pickReleaseGroup', () => {
     const result = pickReleaseGroup(groups, buildSong({ mode: 'single', title: 'Without U ft. Example & Other' }))
 
     expect(result?.group.id).toBe('single')
+  })
+})
+
+describe('version distinctions in release selection', () => {
+  it('does not pick a VIP remix release group for the original song in single mode', () => {
+    const groups = [buildGroup({ id: 'remix', title: 'Without U (VIP Remix)', primaryType: 'Single' })]
+
+    const result = pickReleaseGroup(groups, buildSong({ mode: 'single', title: 'Without U', album: 'Unrelated' }))
+
+    expect(result).toBeNull()
+  })
+
+  it('picks a remastered release group for the original song in single mode', () => {
+    const groups = [buildGroup({ id: 'remaster', title: 'Without U (Remastered 2011)', primaryType: 'Single' })]
+
+    const result = pickReleaseGroup(groups, buildSong({ mode: 'single', title: 'Without U - Radio Edit', album: 'Unrelated' }))
+
+    expect(result).toEqual({ group: groups[0], fellBackToAlbum: false })
+  })
+
+  it('does not pick a VIP remix Lidarr album for the original song in single mode', () => {
+    const albums = [buildAlbum({ title: 'Without U - VIP Remix', albumType: 'Single' })]
+
+    const result = pickLidarrAlbum(albums, buildSong({ mode: 'single', title: 'Without U', album: 'Unrelated' }))
+
+    expect(result).toBeNull()
+  })
+
+  it('picks a remastered Lidarr album for the original song in single mode', () => {
+    const albums = [buildAlbum({ title: 'Without U - Remastered 2011', albumType: 'Single' })]
+
+    const result = pickLidarrAlbum(albums, buildSong({ mode: 'single', title: 'Without U (Radio Edit)', album: 'Unrelated' }))
+
+    expect(result).toEqual({ album: albums[0], fellBackToAlbum: false })
   })
 })
 
