@@ -50,6 +50,10 @@ import {
   saveExportPlaylistsAsPublic,
 } from "@/lib/settings/export-settings"
 import {
+  applyFailedExportStatistics,
+  type ExportRunStatistics,
+} from "./failed-export-statistics"
+import {
   loadPlaylistExportData,
   savePlaylistExportData,
   buildTrackExportCache,
@@ -182,6 +186,7 @@ export function Dashboard() {
 
   const isExportingRef = useRef(false)
   const abortControllerRef = useRef<AbortController | null>(null)
+  const failedExportStatisticsRef = useRef<Map<string, ExportRunStatistics>>(new Map())
   // Tracks playlist ids whose tracks are currently being fetched. Lives in a
   // ref (not state) so the fetch effect doesn't re-fire on every setState.
   const tracksFetchInFlightRef = useRef<Set<string>>(new Set())
@@ -635,7 +640,9 @@ export function Dashboard() {
       })
     }
 
-    setSelectedPlaylistsStats(selectedPlaylists)
+    setSelectedPlaylistsStats(
+      applyFailedExportStatistics(selectedPlaylists, failedExportStatisticsRef.current),
+    )
 
     // Auto-check all selected playlists by default — only commit a new Set
     // reference when the contents actually change, so Effect B doesn't re-run
@@ -973,6 +980,8 @@ export function Dashboard() {
         window.dispatchEvent(new CustomEvent("navispot-show-support"))
       }, 1500)
     }
+
+    itemsToExport.forEach((item) => failedExportStatisticsRef.current.delete(item.id))
 
     const abortController = new AbortController()
     abortControllerRef.current = abortController
@@ -1586,6 +1595,12 @@ export function Dashboard() {
           const cacheablePlaylistId = getCacheablePlaylistId(result)
           if (!result.success) {
             hasFailedExport = true
+            failedExportStatisticsRef.current.set(item.id, {
+              matched: statistics.matched,
+              unmatched: statistics.unmatched,
+              exported: result.statistics.exported,
+              failed: result.statistics.failed,
+            })
             toast.showError(describeExportFailure(result))
           }
 
