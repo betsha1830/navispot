@@ -59,7 +59,7 @@ describe('requestReleases', () => {
 
     const results = await requestReleases([buildTarget()], lidarr)
 
-    expect(lidarr.setMonitored).toHaveBeenCalledWith([42])
+    expect(lidarr.setMonitored).toHaveBeenCalledWith([42], true)
     expect(lidarr.searchAlbums).toHaveBeenCalledWith([42])
     expect(lidarr.addAlbum).not.toHaveBeenCalled()
     expect(results).toEqual([{ foreignAlbumId: firstAlbumId, outcome: 'requested' }])
@@ -90,7 +90,7 @@ describe('requestReleases', () => {
 
     await requestReleases([buildTarget()], lidarr)
 
-    expect(lidarr.setMonitored).toHaveBeenCalledWith([42])
+    expect(lidarr.setMonitored).toHaveBeenCalledWith([42], true)
   })
 
   it('fails a target when no looked-up album matches its foreign album id', async () => {
@@ -104,6 +104,57 @@ describe('requestReleases', () => {
     expect(results).toEqual([
       { foreignAlbumId: firstAlbumId, outcome: 'failed', message: 'Lidarr could not find this release' },
     ])
+  })
+
+  it('unmonitors an album it just monitored when the search fails and reports it as failed', async () => {
+    const lidarr = buildLidarr({
+      lookupAlbums: vi.fn().mockResolvedValue([buildAlbum({ id: 42 })]),
+      searchAlbums: vi.fn().mockRejectedValue(new LidarrError('unreachable', 'Lidarr could not be reached')),
+    })
+
+    const results = await requestReleases([buildTarget()], lidarr)
+
+    expect(lidarr.setMonitored).toHaveBeenLastCalledWith([42], false)
+    expect(results).toEqual([
+      { foreignAlbumId: firstAlbumId, outcome: 'failed', message: 'Lidarr could not be reached' },
+    ])
+  })
+
+  it('still reports a failed search as failed when unmonitoring the album also fails', async () => {
+    const lidarr = buildLidarr({
+      lookupAlbums: vi.fn().mockResolvedValue([buildAlbum({ id: 42 })]),
+      setMonitored: vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new LidarrError('bad-response', 'Lidarr responded with status 500')),
+      searchAlbums: vi.fn().mockRejectedValue(new LidarrError('unreachable', 'Lidarr could not be reached')),
+    })
+
+    const results = await requestReleases([buildTarget()], lidarr)
+
+    expect(results).toEqual([
+      { foreignAlbumId: firstAlbumId, outcome: 'failed', message: 'Lidarr could not be reached' },
+    ])
+  })
+
+  it('searches again when a release whose search failed is retried', async () => {
+    const monitoredAlbumIds = new Set<number>()
+    const lidarr = buildLidarr({
+      lookupAlbums: vi.fn(async () => [buildAlbum({ id: 42, monitored: monitoredAlbumIds.has(42) })]),
+      setMonitored: vi.fn(async (albumIds: number[], monitored: boolean) => {
+        albumIds.forEach((albumId) => (monitored ? monitoredAlbumIds.add(albumId) : monitoredAlbumIds.delete(albumId)))
+      }),
+      searchAlbums: vi
+        .fn()
+        .mockRejectedValueOnce(new LidarrError('unreachable', 'Lidarr could not be reached'))
+        .mockResolvedValueOnce(undefined),
+    })
+    await requestReleases([buildTarget()], lidarr)
+
+    const retryResults = await requestReleases([buildTarget()], lidarr)
+
+    expect(lidarr.searchAlbums).toHaveBeenCalledTimes(2)
+    expect(retryResults).toEqual([{ foreignAlbumId: firstAlbumId, outcome: 'requested' }])
   })
 
   it('fails only the target that throws and still requests the rest', async () => {

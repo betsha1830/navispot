@@ -30,8 +30,12 @@ const requestRelease = async (target: RequestTarget, lidarr: LidarrClient): Prom
 
   if (album.monitored) return { foreignAlbumId, outcome: 'already-requested' }
 
-  await lidarr.setMonitored([album.id])
-  await lidarr.searchAlbums([album.id])
+  const albumIds = [album.id]
+  await lidarr.setMonitored(albumIds, true)
+  await lidarr.searchAlbums(albumIds).catch(async (error: unknown): Promise<never> => {
+    await lidarr.setMonitored(albumIds, false).catch((): void => undefined)
+    throw error
+  })
 
   return { foreignAlbumId, outcome: 'requested' }
 }
@@ -40,6 +44,8 @@ const requestRelease = async (target: RequestTarget, lidarr: LidarrClient): Prom
  * Requests each target from Lidarr, one after another. Lidarr is asked again for every
  * target so that a release added or monitored since it was resolved is not requested twice.
  * A failing target is reported as `failed` with a fixed message and does not stop the rest.
+ * When the search for an album this request just monitored fails, the album is unmonitored
+ * again (best effort) so that a retry searches for it instead of reporting it as requested.
  */
 export const requestReleases = async (
   targets: RequestTarget[],

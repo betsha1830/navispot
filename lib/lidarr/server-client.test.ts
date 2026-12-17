@@ -314,14 +314,22 @@ describe('createLidarrClient', () => {
     })
   })
 
-  it('puts the album ids to the monitor endpoint', async () => {
+  it('puts the album ids to the monitor endpoint to monitor them', async () => {
     fetchMock.mockResolvedValue(jsonResponse([], 202))
 
-    await client().setMonitored([4, 5])
+    await client().setMonitored([4, 5], true)
 
     expect(fetchMock.mock.calls[0][0]).toBe('http://lidarr:8686/api/v1/album/monitor')
     expect(lastRequestInit().method).toBe('PUT')
     expect(lastRequestBody()).toEqual({ albumIds: [4, 5], monitored: true })
+  })
+
+  it('puts the album ids to the monitor endpoint to unmonitor them', async () => {
+    fetchMock.mockResolvedValue(jsonResponse([], 202))
+
+    await client().setMonitored([4, 5], false)
+
+    expect(lastRequestBody()).toEqual({ albumIds: [4, 5], monitored: false })
   })
 
   it('posts an AlbumSearch command', async () => {

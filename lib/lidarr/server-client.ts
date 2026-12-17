@@ -37,7 +37,7 @@ export interface LidarrClient {
   getOptions(): Promise<LidarrOptions>
   lookupAlbums(term: string): Promise<LidarrAlbum[]>
   addAlbum(album: LidarrAlbum, target: RequestTarget): Promise<void>
-  setMonitored(albumIds: number[]): Promise<void>
+  setMonitored(albumIds: number[], monitored: boolean): Promise<void>
   searchAlbums(albumIds: number[]): Promise<void>
 }
 
@@ -187,8 +187,8 @@ export const createLidarrClient = (
       })
     },
 
-    setMonitored: async (albumIds: number[]): Promise<void> => {
-      await send('/album/monitor', { method: 'PUT', body: { albumIds, monitored: true } })
+    setMonitored: async (albumIds: number[], monitored: boolean): Promise<void> => {
+      await send('/album/monitor', { method: 'PUT', body: { albumIds, monitored } })
     },
 
     searchAlbums: async (albumIds: number[]): Promise<void> => {
