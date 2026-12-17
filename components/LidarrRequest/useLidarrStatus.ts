@@ -13,23 +13,33 @@ export interface LidarrStatusState {
   refresh: () => void
 }
 
+interface StatusCheck {
+  accessCode: string
+}
+
 /**
  * Loads the saved Lidarr settings and checks the integration's status with their access code.
- * Saved settings are returned as soon as they change, and the status is rechecked whenever the
- * settings are saved or `refresh` is called. `status` is null until a check succeeds; a later
- * failed check keeps the last known status.
+ * Saved settings are returned as soon as they change. `refresh` reloads the settings from
+ * storage (picking up changes made in another tab) and rechecks the status with that same
+ * snapshot's access code; saving settings does the same. `status` is null until a check
+ * succeeds; a later failed check keeps the last known status, and a response superseded by a
+ * newer check is ignored.
  */
 export const useLidarrStatus = (): LidarrStatusState => {
   const [settings, setSettings] = useState<LidarrSettings>(loadLidarrSettings)
   const [status, setStatus] = useState<LidarrStatus | null>(null)
-  const [checkCount, setCheckCount] = useState(0)
+  const [statusCheck, setStatusCheck] = useState<StatusCheck>(() => ({ accessCode: settings.accessCode }))
 
-  const refresh = useCallback((): void => setCheckCount((count) => count + 1), [])
+  const refresh = useCallback((): void => {
+    const latestSettings = loadLidarrSettings()
+    setSettings(latestSettings)
+    setStatusCheck({ accessCode: latestSettings.accessCode })
+  }, [])
 
   useEffect(() => {
     let isCurrent = true
 
-    fetchLidarrStatus(loadLidarrSettings().accessCode).then(
+    fetchLidarrStatus(statusCheck.accessCode).then(
       (nextStatus): void => {
         if (isCurrent) setStatus(nextStatus)
       },
@@ -39,16 +49,12 @@ export const useLidarrStatus = (): LidarrStatusState => {
     return (): void => {
       isCurrent = false
     }
-  }, [checkCount])
+  }, [statusCheck])
 
   useEffect(() => {
-    const handleSettingsChanged = (): void => {
-      setSettings(loadLidarrSettings())
-      refresh()
-    }
-    window.addEventListener(LIDARR_SETTINGS_CHANGED_EVENT, handleSettingsChanged)
+    window.addEventListener(LIDARR_SETTINGS_CHANGED_EVENT, refresh)
 
-    return (): void => window.removeEventListener(LIDARR_SETTINGS_CHANGED_EVENT, handleSettingsChanged)
+    return (): void => window.removeEventListener(LIDARR_SETTINGS_CHANGED_EVENT, refresh)
   }, [refresh])
 
   return { status, settings, refresh }

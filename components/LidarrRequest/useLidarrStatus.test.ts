@@ -77,6 +77,27 @@ describe('useLidarrStatus', () => {
     await waitFor(() => expect(sentAccessCodes(fetchMock)).toEqual(['', 'new-code']))
   })
 
+  it('reloads settings changed in another tab when refreshed', async () => {
+    stubStatus({ enabled: true, authorised: true })
+    const { result } = renderHook(() => useLidarrStatus())
+    window.localStorage.setItem('navispot-lidarr-settings', JSON.stringify({ accessCode: 'other-tab-code', defaultMode: 'single' }))
+
+    act(() => result.current.refresh())
+
+    expect(result.current.settings).toEqual({ accessCode: 'other-tab-code', defaultMode: 'single' })
+  })
+
+  it('rechecks the status with the access code reloaded on refresh', async () => {
+    const fetchMock = stubStatus({ enabled: true, authorised: true })
+    const { result } = renderHook(() => useLidarrStatus())
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    window.localStorage.setItem('navispot-lidarr-settings', JSON.stringify({ accessCode: 'other-tab-code', defaultMode: 'single' }))
+
+    act(() => result.current.refresh())
+
+    await waitFor(() => expect(sentAccessCodes(fetchMock)).toEqual(['', 'other-tab-code']))
+  })
+
   it('removes its settings listener on unmount', async () => {
     stubStatus({ enabled: true, authorised: true })
     const addListener = vi.spyOn(window, 'addEventListener')

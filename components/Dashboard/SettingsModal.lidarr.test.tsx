@@ -117,6 +117,28 @@ describe('SettingsModal Lidarr section', () => {
     expect(await screen.findByRole('tab', { name: 'Lidarr' })).toBeTruthy()
   })
 
+  it('requests options with an access code saved in another tab when Settings opens', async () => {
+    saveLidarrSettings({ accessCode: 'old-code', defaultMode: 'full-release' })
+    stubFetch({ enabled: true, authorised: true })
+    const { rerender } = render(settingsModal(false))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/lidarr/status', expect.anything()))
+    window.localStorage.setItem('navispot-lidarr-settings', JSON.stringify({ accessCode: 'new-code', defaultMode: 'full-release' }))
+
+    rerender(settingsModal(true))
+    await openLidarrTab()
+
+    await waitFor(() =>
+      expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+        '/api/lidarr/options',
+        expect.objectContaining({ headers: expect.objectContaining({ 'X-NaviSpot-Lidarr-Code': 'new-code' }) }),
+      ),
+    )
+    expect(vi.mocked(fetch)).not.toHaveBeenCalledWith(
+      '/api/lidarr/options',
+      expect.objectContaining({ headers: expect.objectContaining({ 'X-NaviSpot-Lidarr-Code': 'old-code' }) }),
+    )
+  })
+
   it('shows the Lidarr tab when the integration is enabled', async () => {
     stubFetch({ enabled: true, authorised: false })
 
