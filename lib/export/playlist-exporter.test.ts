@@ -27,6 +27,20 @@ const makeUnmatched = (id: string): TrackMatch => ({
   trackKey: id,
 });
 
+const makeFailedMatch = (id: string): TrackMatch => ({
+  ...makeUnmatched(id),
+  matchError: 'HTTP error: 503 Service Unavailable',
+});
+
+const makeMatched = (id: string): TrackMatch => ({
+  spotifyTrack: makeTrack(id),
+  navidromeSong: { id: `song-${id}`, title: `Song ${id}`, artist: 'Artist', album: 'Album', duration: 200 },
+  matchScore: 1,
+  matchStrategy: 'isrc',
+  status: 'matched',
+  trackKey: id,
+});
+
 const makeClient = (existingSongIds: string[]) => ({
   getPlaylist: vi.fn().mockResolvedValue({
     playlist: { id: 'playlist-1' },
@@ -99,6 +113,60 @@ describe('DefaultPlaylistExporter with no matched tracks', () => {
     expect(client.createPlaylist).not.toHaveBeenCalled();
     expect(result.success).toBe(true);
     expect(result.playlistId).toBeUndefined();
+  });
+});
+
+describe('DefaultPlaylistExporter with failed matches in update mode', () => {
+  it('removes no existing entries when a match failed', async () => {
+    const client = makeClient(['song-a', 'kept-1']);
+
+    await makeExporter(client).exportPlaylist('Road Trip', [makeMatched('a'), makeFailedMatch('b')], {
+      mode: 'update',
+      existingPlaylistId: 'playlist-1',
+    });
+
+    expect(client.updatePlaylist).not.toHaveBeenCalled();
+  });
+
+  it('removes no existing entries when every match failed', async () => {
+    const client = makeClient(['kept-1', 'kept-2']);
+
+    await makeExporter(client).exportPlaylist('Road Trip', [makeFailedMatch('a'), makeFailedMatch('b')], {
+      mode: 'update',
+      existingPlaylistId: 'playlist-1',
+    });
+
+    expect(client.updatePlaylist).not.toHaveBeenCalled();
+  });
+
+  it('reports a failure without a cacheable id when a match failed', async () => {
+    const client = makeClient(['kept-1']);
+
+    const result = await makeExporter(client).exportPlaylist('Road Trip', [makeFailedMatch('a')], {
+      mode: 'update',
+      existingPlaylistId: 'playlist-1',
+    });
+
+    expect({
+      success: result.success,
+      cacheableId: getCacheablePlaylistId(result),
+      reasons: result.errors.map(({ reason }) => reason),
+    }).toEqual({
+      success: false,
+      cacheableId: undefined,
+      reasons: ['Could not match 1 track against Navidrome, so no existing playlist entries were removed'],
+    });
+  });
+
+  it('still adds the tracks that matched when another match failed', async () => {
+    const client = makeClient(['kept-1']);
+
+    await makeExporter(client).exportPlaylist('Road Trip', [makeMatched('a'), makeFailedMatch('b')], {
+      mode: 'update',
+      existingPlaylistId: 'playlist-1',
+    });
+
+    expect(client.updatePlaylist).toHaveBeenCalledExactlyOnceWith('playlist-1', ['song-a'], undefined, undefined);
   });
 });
 
