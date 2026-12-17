@@ -144,9 +144,15 @@ LIDARR_API_KEY=your_lidarr_api_key
 LIDARR_ACCESS_CODE=your_access_code
 ```
 
-- `LIDARR_URL` is the address of Lidarr as seen from the NaviSpot server.
+- `LIDARR_URL` is the address of Lidarr as seen from the NaviSpot server. Over plain HTTP the API key is sent unencrypted, so for any address other than loopback (`localhost`, `127.0.0.1`) use HTTPS or keep NaviSpot and Lidarr on a trusted, isolated network (such as a private Docker network).
 - `LIDARR_API_KEY` is found in Lidarr under Settings → General. It stays on the server and is never sent to the browser.
 - `LIDARR_ACCESS_CODE` is a secret you choose. Generate one with `openssl rand -hex 16`.
+
+With Docker Compose, recreate the container after adding the variables to `.env.local`; a restart does not reload the environment:
+
+```bash
+docker compose up -d --force-recreate app
+```
 
 **Using it:**
 
@@ -158,7 +164,7 @@ LIDARR_ACCESS_CODE=your_access_code
 **Requirements and limits:**
 
 - **Self-hosting is required.** The Lidarr URL and API key are read by the NaviSpot server, so the server must be able to reach your Lidarr. The public demo does not support Lidarr.
-- For "Just this song" requests, Lidarr's metadata profile must include **Single** and **EP** release types, otherwise Lidarr will not fetch them. The dialog warns when the chosen profile excludes them.
+- For "Just this song" requests, Lidarr's metadata profile must include the **Single** release type for singles and the **EP** type for EPs, otherwise Lidarr will not fetch them. The dialog warns on a single when the profile excludes singles, and on an EP when it excludes EPs.
 - Without an access code in the browser, or with a wrong one, the Lidarr endpoints answer 401. With the variables unset every Lidarr endpoint except status answers 404 and the Lidarr UI stays hidden.
 
 See [docs/feature-F4-1-lidarr-integration.md](docs/feature-F4-1-lidarr-integration.md) for details.
