@@ -66,8 +66,6 @@ const limitAlbumLookups = createConcurrencyLimiter(MAX_CONCURRENT_ALBUM_LOOKUPS)
 const sleep = (durationMs: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, durationMs))
 
-const SINGLE_AND_EP_TYPES = new Set(['Single', 'EP'])
-
 const errorForStatus = (status: number): LidarrError => {
   if (status === 401 || status === 403) {
     return new LidarrError('unauthorised', 'Lidarr rejected the API key', status)
@@ -78,10 +76,8 @@ const errorForStatus = (status: number): LidarrError => {
     : new LidarrError('bad-response', `Lidarr responded with status ${status}`, status)
 }
 
-const allowsSinglesAndEps = (profile: LidarrMetadataProfile): boolean =>
-  (profile.primaryAlbumTypes ?? []).some(
-    (item) => item.allowed && SINGLE_AND_EP_TYPES.has(item.albumType?.name ?? ''),
-  )
+const allowsAlbumType = (profile: LidarrMetadataProfile, albumType: string): boolean =>
+  (profile.primaryAlbumTypes ?? []).some((item) => item.allowed && item.albumType?.name === albumType)
 
 const isTransient = (error: unknown): boolean =>
   error instanceof LidarrError && error.status !== undefined && TRANSIENT_STATUSES.has(error.status)
@@ -155,7 +151,8 @@ export const createLidarrClient = (
         metadataProfiles: metadataProfiles.map((profile) => ({
           id: profile.id,
           name: profile.name,
-          allowsSinglesAndEps: allowsSinglesAndEps(profile),
+          allowsSingles: allowsAlbumType(profile, 'Single'),
+          allowsEps: allowsAlbumType(profile, 'EP'),
         })),
       }
     },

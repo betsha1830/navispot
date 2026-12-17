@@ -210,7 +210,7 @@ describe('GET /api/lidarr/options', () => {
     expect(await response.json()).toEqual({
       rootFolders: [{ path: '/music' }],
       qualityProfiles: [{ id: 1, name: 'Lossless' }],
-      metadataProfiles: [{ id: 2, name: 'Standard', allowsSinglesAndEps: false }],
+      metadataProfiles: [{ id: 2, name: 'Standard', allowsSingles: false, allowsEps: false }],
     })
   })
 

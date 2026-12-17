@@ -62,18 +62,21 @@ export const isRowSendable = (row: ReviewRow, outcome?: RequestResult): boolean 
   row.release !== null && !row.release.monitored && !row.error && outcome?.outcome !== 'requested' && outcome?.outcome !== 'already-requested'
 
 /**
- * True when the row is a single or EP whose artist's metadata profile (or, for an artist not yet
- * in Lidarr, the chosen profile) will not fetch singles and EPs.
+ * True when the row is a single the artist's metadata profile (or, for an artist not yet in
+ * Lidarr, the chosen profile) will not fetch singles for, or an EP that profile will not fetch
+ * EPs for.
  */
 export const isSinglesWarningNeeded = (
   row: ReviewRow,
   options: LidarrOptions | null,
   chosenMetadataProfileId?: number,
 ): boolean => {
-  if (!row.release || !options || (row.release.releaseType !== 'Single' && row.release.releaseType !== 'EP')) return false
+  const releaseType = row.release?.releaseType
+  if (!row.release || !options || (releaseType !== 'Single' && releaseType !== 'EP')) return false
   const profileId = row.release.artistMetadataProfileId ?? chosenMetadataProfileId
+  const profile = options.metadataProfiles.find(({ id }) => id === profileId)
 
-  return options.metadataProfiles.some((profile) => profile.id === profileId && !profile.allowsSinglesAndEps)
+  return profile !== undefined && !(releaseType === 'Single' ? profile.allowsSingles : profile.allowsEps)
 }
 
 export const getChosenProfiles = (settings: LidarrSettings): ChosenProfiles | null =>

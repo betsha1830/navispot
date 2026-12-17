@@ -12,8 +12,10 @@ const options: LidarrOptions = {
   rootFolders: [{ path: '/music' }, { path: '/archive' }],
   qualityProfiles: [{ id: 3, name: 'Lossless' }],
   metadataProfiles: [
-    { id: 4, name: 'Standard', allowsSinglesAndEps: true },
-    { id: 5, name: 'Albums', allowsSinglesAndEps: false },
+    { id: 4, name: 'Standard', allowsSingles: true, allowsEps: true },
+    { id: 5, name: 'Albums', allowsSingles: false, allowsEps: false },
+    { id: 6, name: 'Singles', allowsSingles: true, allowsEps: false },
+    { id: 7, name: 'EPs', allowsSingles: false, allowsEps: true },
   ],
 }
 
@@ -145,7 +147,7 @@ describe('SettingsModal Lidarr section', () => {
     expect(screen.getByRole('option', { name: 'Standard' })).toBeTruthy()
   })
 
-  it('marks metadata profiles that do not allow singles', async () => {
+  it('marks metadata profiles that allow neither singles nor EPs as albums only', async () => {
     saveLidarrSettings({ accessCode: 'good', defaultMode: 'full-release' })
     stubFetch({ enabled: true, authorised: true })
     renderModal()
@@ -153,6 +155,26 @@ describe('SettingsModal Lidarr section', () => {
     await openLidarrTab()
 
     expect(await screen.findByRole('option', { name: 'Albums (albums only)' })).toBeTruthy()
+  })
+
+  it('marks metadata profiles that allow singles but not EPs', async () => {
+    saveLidarrSettings({ accessCode: 'good', defaultMode: 'full-release' })
+    stubFetch({ enabled: true, authorised: true })
+    renderModal()
+
+    await openLidarrTab()
+
+    expect(await screen.findByRole('option', { name: 'Singles (no EPs)' })).toBeTruthy()
+  })
+
+  it('marks metadata profiles that allow EPs but not singles', async () => {
+    saveLidarrSettings({ accessCode: 'good', defaultMode: 'full-release' })
+    stubFetch({ enabled: true, authorised: true })
+    renderModal()
+
+    await openLidarrTab()
+
+    expect(await screen.findByRole('option', { name: 'EPs (no singles)' })).toBeTruthy()
   })
 
   it('saves a dropdown choice immediately while keeping other settings', async () => {

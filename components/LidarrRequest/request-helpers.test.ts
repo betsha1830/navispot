@@ -5,11 +5,13 @@ import {
   forEachConcurrently,
   getChosenProfiles,
   isRowSendable,
+  isSinglesWarningNeeded,
   requestedSongKeys,
   summariseLookups,
   summariseOutcomes,
 } from './request-helpers'
 import type { ReviewRow } from '@/lib/lidarr/grouping'
+import type { LidarrOptions, ReleaseType } from '@/lib/lidarr/types'
 
 const buildRow = (overrides: Partial<ReviewRow> = {}): ReviewRow => ({
   foreignAlbumId: 'release-1',
@@ -26,6 +28,23 @@ const buildRow = (overrides: Partial<ReviewRow> = {}): ReviewRow => ({
   fellBackToAlbum: false,
   ...overrides,
 })
+
+const optionsWithProfile = (allowsSingles: boolean, allowsEps: boolean): LidarrOptions => ({
+  rootFolders: [],
+  qualityProfiles: [],
+  metadataProfiles: [{ id: 4, name: 'Profile', allowsSingles, allowsEps }],
+})
+
+const rowOfType = (releaseType: ReleaseType): ReviewRow =>
+  buildRow({
+    release: {
+      foreignAlbumId: 'release-1',
+      title: 'Release 1',
+      artistName: 'Artist',
+      foreignArtistId: 'artist-1',
+      releaseType,
+    },
+  })
 
 const profiles = { rootFolderPath: '/music', qualityProfileId: 3, metadataProfileId: 4 }
 
@@ -166,4 +185,17 @@ describe('request helpers', () => {
   it('leaves zero counts and pending rows out of the lookup summary', () => {
     expect(summariseLookups([buildRow({ release: null }), buildRow({ release: null, isPending: true })])).toBe('1 song not found')
   })
+
+  it.each([
+    ['Single', false, true, true],
+    ['Single', true, false, false],
+    ['EP', true, false, true],
+    ['EP', false, true, false],
+    ['Album', false, false, false],
+  ] as const)(
+    'warns on a %s row when singles allowed is %s and EPs allowed is %s: %s',
+    (releaseType, allowsSingles, allowsEps, expected) => {
+      expect(isSinglesWarningNeeded(rowOfType(releaseType), optionsWithProfile(allowsSingles, allowsEps), 4)).toBe(expected)
+    },
+  )
 })

@@ -2,7 +2,8 @@ import type { ReactElement } from 'react'
 import type { ReviewRow } from '@/lib/lidarr/grouping'
 import type { ReleaseMode, RequestResult } from '@/lib/lidarr/types'
 
-export const SINGLES_WARNING = "Lidarr's metadata profile for this artist won't fetch singles or EPs"
+const singlesWarningFor = (releaseType: string): string =>
+  `Lidarr's metadata profile for this artist won't fetch ${releaseType === 'EP' ? 'EPs' : 'singles'}`
 
 interface LidarrRequestRowProps {
   row: ReviewRow
@@ -108,8 +109,8 @@ export const LidarrRequestRow = ({
               {showsSinglesWarning && (
                 <span
                   role="img"
-                  aria-label={SINGLES_WARNING}
-                  title={SINGLES_WARNING}
+                  aria-label={singlesWarningFor(row.release.releaseType)}
+                  title={singlesWarningFor(row.release.releaseType)}
                   className="text-amber-600 dark:text-amber-400 cursor-help"
                 >
                   ⚠

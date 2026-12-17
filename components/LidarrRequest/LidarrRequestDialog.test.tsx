@@ -34,7 +34,7 @@ const settings: LidarrSettings = {
 const defaultOptions: LidarrOptions = {
   rootFolders: [{ path: '/music' }],
   qualityProfiles: [{ id: 3, name: 'Lossless' }],
-  metadataProfiles: [{ id: 4, name: 'Standard', allowsSinglesAndEps: true }],
+  metadataProfiles: [{ id: 4, name: 'Standard', allowsSingles: true, allowsEps: true }],
 }
 
 const buildSong = (id: string, overrides: Partial<Song> = {}): Song => ({
@@ -590,6 +590,32 @@ describe('LidarrRequestDialog', () => {
     await waitFor(() => expect(toast.showError).toHaveBeenCalledWith('Lidarr is unreachable'))
   })
 
+  it('warns on an EP but not a single when the metadata profile allows only singles', async () => {
+    stubFetch({
+      release: (song) => buildRelease(song.key, { releaseType: song.key === '1' ? 'Single' : 'EP' }),
+      options: { ...defaultOptions, metadataProfiles: [{ id: 4, name: 'Singles', allowsSingles: true, allowsEps: false }] },
+    })
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+
+    expect(screen.getAllByLabelText(/won't fetch (singles|EPs)/).map((warning) => warning.getAttribute('aria-label'))).toEqual([
+      "Lidarr's metadata profile for this artist won't fetch EPs",
+    ])
+  })
+
+  it('warns on a single but not an EP when the metadata profile allows only EPs', async () => {
+    stubFetch({
+      release: (song) => buildRelease(song.key, { releaseType: song.key === '1' ? 'Single' : 'EP' }),
+      options: { ...defaultOptions, metadataProfiles: [{ id: 4, name: 'EPs', allowsSingles: false, allowsEps: true }] },
+    })
+    renderDialog([buildSong('1'), buildSong('2')])
+    await waitForLookupToFinish()
+
+    expect(screen.getAllByLabelText(/won't fetch (singles|EPs)/).map((warning) => warning.getAttribute('aria-label'))).toEqual([
+      "Lidarr's metadata profile for this artist won't fetch singles",
+    ])
+  })
+
   it('shows the lookup error on the affected rows', async () => {
     stubFetch({ resolve: async () => jsonResponse({ error: { message: 'MusicBrainz is down' } }, 502) })
 
@@ -598,16 +624,16 @@ describe('LidarrRequestDialog', () => {
     expect(await screen.findByText('MusicBrainz is down')).not.toBeNull()
   })
 
-  it('warns on a single whose metadata profile excludes singles and EPs', async () => {
+  it('warns on a single whose metadata profile excludes singles', async () => {
     stubFetch({
       release: (song) => buildRelease(song.key, { releaseType: 'Single' }),
-      options: { ...defaultOptions, metadataProfiles: [{ id: 4, name: 'Albums only', allowsSinglesAndEps: false }] },
+      options: { ...defaultOptions, metadataProfiles: [{ id: 4, name: 'Albums only', allowsSingles: false, allowsEps: false }] },
     })
 
     renderDialog([buildSong('1')])
 
     expect(
-      await screen.findByLabelText("Lidarr's metadata profile for this artist won't fetch singles or EPs"),
+      await screen.findByLabelText("Lidarr's metadata profile for this artist won't fetch singles"),
     ).not.toBeNull()
   })
 
@@ -618,28 +644,28 @@ describe('LidarrRequestDialog', () => {
       options: {
         ...defaultOptions,
         metadataProfiles: [
-          { id: 4, name: 'Albums only', allowsSinglesAndEps: false },
-          { id: 7, name: 'Everything', allowsSinglesAndEps: true },
+          { id: 4, name: 'Albums only', allowsSingles: false, allowsEps: false },
+          { id: 7, name: 'Everything', allowsSingles: true, allowsEps: true },
         ],
       },
     })
     renderDialog([buildSong('1'), buildSong('2')])
-    await screen.findByLabelText(/won't fetch singles or EPs/)
+    await screen.findByLabelText(/won't fetch (singles|EPs)/)
     await waitForLookupToFinish()
 
-    expect(screen.getAllByLabelText(/won't fetch singles or EPs/)).toHaveLength(1)
+    expect(screen.getAllByLabelText(/won't fetch (singles|EPs)/)).toHaveLength(1)
   })
 
   it('does not warn on an album row', async () => {
     stubFetch({
       release: (song) => buildRelease(song.key, { releaseType: song.key === '1' ? 'Single' : 'Album' }),
-      options: { ...defaultOptions, metadataProfiles: [{ id: 4, name: 'Albums only', allowsSinglesAndEps: false }] },
+      options: { ...defaultOptions, metadataProfiles: [{ id: 4, name: 'Albums only', allowsSingles: false, allowsEps: false }] },
     })
     renderDialog([buildSong('1'), buildSong('2')])
-    await screen.findByLabelText(/won't fetch singles or EPs/)
+    await screen.findByLabelText(/won't fetch (singles|EPs)/)
     await waitForLookupToFinish()
 
-    expect(screen.getAllByLabelText(/won't fetch singles or EPs/)).toHaveLength(1)
+    expect(screen.getAllByLabelText(/won't fetch (singles|EPs)/)).toHaveLength(1)
   })
 
   it("re-resolves only the changed row's songs with the new mode", async () => {

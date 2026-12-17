@@ -257,7 +257,7 @@ describe('createLidarrClient', () => {
     expect([inFlightWhileSaturated, inFlightAfterOneFinished, fetchMock.mock.calls.length]).toEqual([6, 6, 10])
   })
 
-  it('maps metadata profiles to whether they allow singles and EPs', async () => {
+  it('maps metadata profiles to whether they allow singles and whether they allow EPs', async () => {
     fetchMock.mockImplementation(async (input) => {
       const path = String(input)
       if (path.endsWith('/rootfolder')) return jsonResponse([{ id: 1, path: '/music', name: 'Music' }])
@@ -275,9 +275,9 @@ describe('createLidarrClient', () => {
       rootFolders: [{ path: '/music' }],
       qualityProfiles: [{ id: 3, name: 'Lossless' }],
       metadataProfiles: [
-        { id: 1, name: 'Albums only', allowsSinglesAndEps: false },
-        { id: 2, name: 'Singles', allowsSinglesAndEps: true },
-        { id: 3, name: 'EPs', allowsSinglesAndEps: true },
+        { id: 1, name: 'Albums only', allowsSingles: false, allowsEps: false },
+        { id: 2, name: 'Singles', allowsSingles: true, allowsEps: false },
+        { id: 3, name: 'EPs', allowsSingles: false, allowsEps: true },
       ],
     })
   })

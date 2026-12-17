@@ -33,6 +33,17 @@ const DEFAULT_MODE_CHOICES: { mode: ReleaseMode; label: string }[] = [
 const selectClassName =
   "mt-1 w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100"
 
+const describeMetadataProfile = ({
+  name,
+  allowsSingles,
+  allowsEps,
+}: LidarrOptions["metadataProfiles"][number]): string => {
+  if (allowsSingles && allowsEps) return name
+  if (allowsSingles) return `${name} (no EPs)`
+
+  return allowsEps ? `${name} (no singles)` : `${name} (albums only)`
+}
+
 const labelClassName =
   "block text-sm font-medium text-zinc-900 dark:text-zinc-100"
 
@@ -220,9 +231,7 @@ export function LidarrSettingsSection({
                   </option>
                   {optionsState.options.metadataProfiles.map((profile) => (
                     <option key={profile.id} value={profile.id}>
-                      {profile.allowsSinglesAndEps
-                        ? profile.name
-                        : `${profile.name} (albums only)`}
+                      {describeMetadataProfile(profile)}
                     </option>
                   ))}
                 </select>

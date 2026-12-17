@@ -36,7 +36,7 @@ export interface ResolveResult {
 export interface LidarrOptions {
   rootFolders: { path: string }[]
   qualityProfiles: { id: number; name: string }[]
-  metadataProfiles: { id: number; name: string; allowsSinglesAndEps: boolean }[]
+  metadataProfiles: { id: number; name: string; allowsSingles: boolean; allowsEps: boolean }[]
 }
 
 export interface RequestTarget {
