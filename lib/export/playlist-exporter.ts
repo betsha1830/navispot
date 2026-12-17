@@ -102,6 +102,7 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
     const failed = 0;
     let skipped = 0;
     let playlistId: string | undefined;
+    let synchronised = false;
 
     const checkAbort = () => {
       if (signal?.aborted) {
@@ -124,7 +125,13 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
       });
     }
 
-    if (matchedTracks.length === 0) {
+    const songIds = matchedTracks
+      .map((m) => m.navidromeSong!.id)
+      .filter((id): id is string => Boolean(id));
+
+    // Update mode still runs with no songs, so entries whose songs have gone
+    // missing are removed from the existing playlist.
+    if (songIds.length === 0 && mode !== 'update') {
       return {
         success: true,
         playlistName,
@@ -142,27 +149,6 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
 
     try {
       checkAbort();
-      const songIds: string[] = [];
-      for (const m of matchedTracks) {
-        const id = m.navidromeSong!.id;
-        if (id) songIds.push(id);
-      }
-
-      if (songIds.length === 0) {
-        return {
-          success: true,
-          playlistName,
-          mode,
-          statistics: {
-            total: matches.length,
-            exported: 0,
-            failed: 0,
-            skipped: matches.length,
-          },
-          errors: [],
-          duration: Date.now() - startTime,
-        };
-      }
 
       switch (mode) {
         case 'create': {
@@ -229,6 +215,7 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
           if (arraysEqual(existingSongIds, songIds)) {
             exported = songIds.length;
             playlistId = options.existingPlaylistId;
+            synchronised = true;
             break;
           }
 
@@ -270,6 +257,7 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
           }
 
           exported = songIds.length;
+          synchronised = true;
           break;
         }
       }
@@ -307,11 +295,11 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
         current: matchedTracks.length,
         total: matchedTracks.length,
         percent: 100,
-        status: exported > 0 || skipped > 0 ? 'completed' : 'failed',
+        status: exported > 0 || skipped > 0 || synchronised ? 'completed' : 'failed',
       });
     }
 
-    const success = errors.length === 0 && exported > 0;
+    const success = errors.length === 0 && (exported > 0 || synchronised);
 
     return {
       success,
@@ -365,3 +353,21 @@ function arraysEqual(a: string[], b: string[]): boolean {
   }
   return true;
 }
+
+/**
+ * The Navidrome playlist ID to record in the export cache, or undefined when
+ * the export must not be cached. A failed export keeps the previous cache so
+ * the next export retries it.
+ */
+export const getCacheablePlaylistId = (result: ExportResult): string | undefined =>
+  result.success ? result.playlistId : undefined;
+
+/**
+ * A user-facing message describing why a playlist export failed.
+ */
+export const describeExportFailure = (result: ExportResult): string => {
+  const reasons = result.errors.map((error) => error.reason).join('; ');
+  return reasons
+    ? `Failed to export "${result.playlistName}": ${reasons}`
+    : `Failed to export "${result.playlistName}"`;
+};
