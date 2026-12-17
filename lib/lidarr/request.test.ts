@@ -56,6 +56,19 @@ const buildStatefulLidarr = (overrides: Partial<LidarrClient> = {}): { lidarr: L
 
 const unreachable = (): Error => new LidarrError('unreachable', 'Lidarr could not be reached')
 
+const buildLidarrWhoseRollbackFails = (): LidarrClient => {
+  const { lidarr } = buildStatefulLidarr({
+    searchAlbums: vi.fn().mockRejectedValueOnce(unreachable()).mockResolvedValue(undefined),
+  })
+  const statefulSetMonitored = vi.mocked(lidarr.setMonitored).getMockImplementation()
+  vi.mocked(lidarr.setMonitored).mockImplementation(async (albumIds: number[], monitored: boolean): Promise<void> => {
+    if (!monitored) throw unreachable()
+    await statefulSetMonitored?.(albumIds, monitored)
+  })
+
+  return lidarr
+}
+
 const lookupReturningAlbumFor = (overrides: Partial<LidarrAlbum> = {}): LidarrClient['lookupAlbums'] =>
   vi.fn(async (term: string) => [buildAlbum({ foreignAlbumId: term.replace('lidarr:', ''), ...overrides })])
 
@@ -220,6 +233,27 @@ describe('requestReleases', () => {
     expect(secondResults).toEqual([{ foreignAlbumId: secondAlbumId, outcome: 'requested' }])
     releaseFirstAlbum()
     await firstRequest
+  })
+
+  it('searches a retried album that stayed monitored because unmonitoring it failed', async () => {
+    const lidarr = buildLidarrWhoseRollbackFails()
+    await requestReleases([buildTarget()], lidarr)
+
+    const retryResults = await requestReleases([buildTarget()], lidarr)
+
+    expect(lidarr.searchAlbums).toHaveBeenCalledTimes(2)
+    expect(retryResults).toEqual([{ foreignAlbumId: firstAlbumId, outcome: 'requested' }])
+  })
+
+  it('reports an album as already requested once a retried search after a failed rollback succeeds', async () => {
+    const lidarr = buildLidarrWhoseRollbackFails()
+    await requestReleases([buildTarget()], lidarr)
+    await requestReleases([buildTarget()], lidarr)
+
+    const laterResults = await requestReleases([buildTarget()], lidarr)
+
+    expect(lidarr.searchAlbums).toHaveBeenCalledTimes(2)
+    expect(laterResults).toEqual([{ foreignAlbumId: firstAlbumId, outcome: 'already-requested' }])
   })
 
   it('fails only the target that throws and still requests the rest', async () => {

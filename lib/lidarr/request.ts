@@ -14,7 +14,20 @@ const failureMessageFor = (error: unknown): string => {
   return UNEXPECTED_RESPONSE_MESSAGE
 }
 
+const MAX_PENDING_SEARCHES = 1000
+
 const albumLocks = new Map<string, Promise<void>>()
+
+const pendingSearchAlbumIds = new Set<string>()
+
+const markSearchPending = (foreignAlbumId: string): void => {
+  pendingSearchAlbumIds.delete(foreignAlbumId)
+  pendingSearchAlbumIds.add(foreignAlbumId)
+  if (pendingSearchAlbumIds.size > MAX_PENDING_SEARCHES) {
+    const [oldestAlbumId] = pendingSearchAlbumIds
+    pendingSearchAlbumIds.delete(oldestAlbumId)
+  }
+}
 
 /**
  * Runs the task once every earlier task for the same album has settled, so that work on one
@@ -36,6 +49,17 @@ const withAlbumLock = async <T>(foreignAlbumId: string, task: () => Promise<T>):
   }
 }
 
+const searchMonitoredAlbum = async (
+  foreignAlbumId: string,
+  albumId: number,
+  lidarr: LidarrClient,
+): Promise<RequestResult> => {
+  await lidarr.searchAlbums([albumId])
+  pendingSearchAlbumIds.delete(foreignAlbumId)
+
+  return { foreignAlbumId, outcome: 'requested' }
+}
+
 const requestRelease = async (target: RequestTarget, lidarr: LidarrClient): Promise<RequestResult> => {
   const { foreignAlbumId } = target
   const album = (await lidarr.lookupAlbums(`lidarr:${foreignAlbumId}`)).find(
@@ -50,14 +74,22 @@ const requestRelease = async (target: RequestTarget, lidarr: LidarrClient): Prom
     return { foreignAlbumId, outcome: 'requested' }
   }
 
-  if (album.monitored) return { foreignAlbumId, outcome: 'already-requested' }
+  if (album.monitored) {
+    return pendingSearchAlbumIds.has(foreignAlbumId)
+      ? searchMonitoredAlbum(foreignAlbumId, album.id, lidarr)
+      : { foreignAlbumId, outcome: 'already-requested' }
+  }
 
   const albumIds = [album.id]
   await lidarr.setMonitored(albumIds, true)
   await lidarr.searchAlbums(albumIds).catch(async (error: unknown): Promise<never> => {
-    await lidarr.setMonitored(albumIds, false).catch((): void => undefined)
+    await lidarr.setMonitored(albumIds, false).then(
+      (): boolean => pendingSearchAlbumIds.delete(foreignAlbumId),
+      (): void => markSearchPending(foreignAlbumId),
+    )
     throw error
   })
+  pendingSearchAlbumIds.delete(foreignAlbumId)
 
   return { foreignAlbumId, outcome: 'requested' }
 }
@@ -67,7 +99,9 @@ const requestRelease = async (target: RequestTarget, lidarr: LidarrClient): Prom
  * target so that a release added or monitored since it was resolved is not requested twice.
  * A failing target is reported as `failed` with a fixed message and does not stop the rest.
  * When the search for an album this request just monitored fails, the album is unmonitored
- * again (best effort) so that a retry searches for it instead of reporting it as requested.
+ * again so that a retry searches for it instead of reporting it as requested. If unmonitoring
+ * fails too, the album is remembered (in memory, for this server process only) as awaiting a
+ * search, and a later request for it searches instead of reporting `already-requested`.
  * Requests for the same album are serialised within this server process, so one request's
  * rollback cannot undo another's successful request; different albums are not serialised.
  */
