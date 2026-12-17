@@ -150,6 +150,24 @@ const failingFirstLookup = (failingKeys: string[]): ((songs: SongToResolve[]) =>
   }
 }
 
+const failingSecondRequest = (fetchMock: ReturnType<typeof vi.fn>): void => {
+  const defaultImplementation = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>
+  let requestCount = 0
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit): Promise<Response> => {
+    if (url === '/api/lidarr/request') requestCount += 1
+
+    return url === '/api/lidarr/request' && requestCount === 2
+      ? jsonResponse({ error: { message: 'Lidarr is unreachable' } }, 502)
+      : defaultImplementation(url, init)
+  })
+}
+
+const requestBodies = (fetchMock: ReturnType<typeof vi.fn>): RequestTarget[][] =>
+  callsTo(fetchMock, '/api/lidarr/request').map(([, init]) => JSON.parse(String((init as RequestInit).body)).targets)
+
+const renderManySongs = (count: number): ReturnType<typeof render> =>
+  renderDialog(songIds(count).map((id) => buildSong(id)))
+
 const checkboxLabels = (): (string | null)[] =>
   screen.getAllByRole('checkbox').map((checkbox) => checkbox.getAttribute('aria-label'))
 
@@ -588,6 +606,53 @@ describe('LidarrRequestDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
 
     await waitFor(() => expect(toast.showError).toHaveBeenCalledWith('Lidarr is unreachable'))
+  })
+
+  it('sends more than 100 releases in batches of at most 100', async () => {
+    const fetchMock = stubFetch()
+    renderManySongs(150)
+    await waitForLookupToFinish()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+    await waitFor(() => expect(toast.showSuccess).toHaveBeenCalled())
+
+    expect(requestBodies(fetchMock).map((targets) => targets.length)).toEqual([100, 50])
+  })
+
+  it('remembers the songs of a completed batch as sent when a later batch fails', async () => {
+    const fetchMock = stubFetch()
+    renderManySongs(150)
+    await waitForLookupToFinish()
+    failingSecondRequest(fetchMock)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+    await waitFor(() => expect(toast.showWarning).toHaveBeenCalled())
+
+    expect(loadSentSongKeys()).toEqual(new Set(songIds(100)))
+  })
+
+  it('marks the rows of a failed batch as failed', async () => {
+    const fetchMock = stubFetch()
+    renderManySongs(150)
+    await waitForLookupToFinish()
+    failingSecondRequest(fetchMock)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+
+    await waitFor(() => expect(screen.getAllByText('Failed: Lidarr is unreachable')).toHaveLength(50))
+  })
+
+  it('summarises every batch in one warning toast when a later batch fails', async () => {
+    const fetchMock = stubFetch()
+    renderManySongs(150)
+    await waitForLookupToFinish()
+    failingSecondRequest(fetchMock)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Lidarr' }))
+
+    await waitFor(() =>
+      expect(toast.showWarning).toHaveBeenCalledWith('Requested 100 releases, 0 already requested, 50 failed'),
+    )
   })
 
   it('warns on an EP but not a single when the metadata profile allows only singles', async () => {

@@ -14,6 +14,8 @@ export const RESOLVE_BATCH_SIZE = 10
 
 export const RESOLVE_BATCHES_IN_FLIGHT = 2
 
+export const REQUEST_BATCH_SIZE = 100
+
 export type ChosenProfiles = Required<Pick<LidarrSettings, 'rootFolderPath' | 'qualityProfileId' | 'metadataProfileId'>>
 
 /**
@@ -55,6 +57,9 @@ export const forEachConcurrently = async <T>(
 
 export const failedResults = (songs: SongToResolve[], error: string): ResolveResult[] =>
   songs.map((song) => ({ key: song.key, release: null, foundBy: null, fellBackToAlbum: false, error }))
+
+export const failedRequestResults = (targets: RequestTarget[], message: string): RequestResult[] =>
+  targets.map((target) => ({ foreignAlbumId: target.foreignAlbumId, outcome: 'failed', message }))
 
 export const rowId = (row: ReviewRow): string => row.foreignAlbumId ?? `song:${row.songs[0]?.key ?? ''}`
 

@@ -10,11 +10,13 @@ import { addSentSongs } from '@/lib/lidarr/sent-songs'
 import { loadLidarrSettings } from '@/lib/settings/lidarr-settings'
 import { LidarrRequestRow } from './LidarrRequestRow'
 import {
+  REQUEST_BATCH_SIZE,
   RESOLVE_BATCHES_IN_FLIGHT,
   RESOLVE_BATCH_SIZE,
   buildRequestTargets,
   buildSongsToResolve,
   chunk,
+  failedRequestResults,
   failedResults,
   forEachConcurrently,
   getChosenProfiles,
@@ -182,18 +184,33 @@ const LidarrRequestReview = ({ songs, onClose }: Omit<LidarrRequestDialogProps, 
     const signal = signalRef.current
     const targets = buildRequestTargets(checkedAlbumIds, profiles)
     setSendingAlbumIds(new Set(targets.map((target) => target.foreignAlbumId)))
+
+    const batches = chunk(targets, REQUEST_BATCH_SIZE)
+    const allResults: RequestResult[] = []
+    const batchErrors: string[] = []
     try {
-      const requestResults = await requestReleases(targets, settings.accessCode)
-      addSentSongs(requestedSongKeys(rows, requestResults))
-      const hasFailures = requestResults.some((result) => result.outcome === 'failed')
-      ;(hasFailures ? showWarning : showSuccess)(summariseOutcomes(requestResults))
-      if (!signal?.aborted) {
-        setOutcomes(
-          (previous) => new Map([...previous, ...requestResults.map((result) => [result.foreignAlbumId, result] as const)]),
-        )
+      for (const batch of batches) {
+        const batchResults = await requestReleases(batch, settings.accessCode).catch((error: unknown) => {
+          const message = errorMessage(error, 'Could not send to Lidarr')
+          batchErrors.push(message)
+
+          return failedRequestResults(batch, message)
+        })
+        addSentSongs(requestedSongKeys(rows, batchResults))
+        allResults.push(...batchResults)
+        if (!signal?.aborted) {
+          setOutcomes(
+            (previous) => new Map([...previous, ...batchResults.map((result) => [result.foreignAlbumId, result] as const)]),
+          )
+        }
       }
-    } catch (error) {
-      showError(errorMessage(error, 'Could not send to Lidarr'))
+
+      if (batchErrors.length === batches.length) {
+        showError(batchErrors[0])
+      } else {
+        const hasFailures = allResults.some((result) => result.outcome === 'failed')
+        ;(hasFailures ? showWarning : showSuccess)(summariseOutcomes(allResults))
+      }
     } finally {
       if (!signal?.aborted) setSendingAlbumIds(null)
     }
