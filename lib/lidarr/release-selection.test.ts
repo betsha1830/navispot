@@ -45,6 +45,16 @@ describe('normaliseTitle', () => {
   it('ignores a dash-suffixed deluxe edition qualifier', () => {
     expect(normaliseTitle('OK Computer - Deluxe Edition')).toBe(normaliseTitle('OK Computer'))
   })
+
+  it.each([
+    'Without U ft. Example & Other',
+    'Without U feat. Example',
+    'Without U featuring Example',
+    'Without U (feat. Example)',
+    'Without U [ft. Example]',
+  ])('ignores the featured artists in %s', (title) => {
+    expect(normaliseTitle(title)).toBe(normaliseTitle('Without U'))
+  })
 })
 
 describe('pickReleaseGroup', () => {
@@ -94,6 +104,28 @@ describe('pickReleaseGroup', () => {
     const result = pickReleaseGroup([buildGroup({ title: 'Completely Unrelated Zzzz' })], buildSong())
 
     expect(result).toBeNull()
+  })
+
+  it('picks the single named without the featured artists of the song title in single mode', () => {
+    const groups = [
+      buildGroup({ id: 'album', title: 'Discovery', primaryType: 'Album' }),
+      buildGroup({ id: 'single', title: 'Without U', primaryType: 'Single' }),
+    ]
+
+    const result = pickReleaseGroup(groups, buildSong({ mode: 'single', title: 'Without U ft. Example & Other' }))
+
+    expect(result).toEqual({ group: groups[1], fellBackToAlbum: false })
+  })
+
+  it('does not pick a remix single for a featured-artist song title in single mode', () => {
+    const groups = [
+      buildGroup({ id: 'remix', title: 'Without U VIP Remix', primaryType: 'Single', firstReleaseDate: '1999-01-01' }),
+      buildGroup({ id: 'single', title: 'Without U', primaryType: 'Single' }),
+    ]
+
+    const result = pickReleaseGroup(groups, buildSong({ mode: 'single', title: 'Without U ft. Example & Other' }))
+
+    expect(result?.group.id).toBe('single')
   })
 })
 
@@ -218,6 +250,28 @@ describe('pickLidarrAlbum', () => {
     ]
 
     expect(pickLidarrAlbum(albums, buildSong({ album: 'Home' }))?.album.foreignAlbumId).toBe('album-id')
+  })
+
+  it('picks the single named without the featured artists of the song title in single mode', () => {
+    const albums = [
+      buildAlbum({ foreignAlbumId: 'album', title: 'Discovery', albumType: 'Album' }),
+      buildAlbum({ foreignAlbumId: 'single', title: 'Without U', albumType: 'Single' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong({ mode: 'single', title: 'Without U ft. Example & Other' }))
+
+    expect(result).toEqual({ album: albums[1], fellBackToAlbum: false })
+  })
+
+  it('does not pick a remix single for a featured-artist song title in single mode', () => {
+    const albums = [
+      buildAlbum({ foreignAlbumId: 'remix', title: 'Without U VIP Remix', albumType: 'Single', releaseDate: '1999-01-01T00:00:00Z' }),
+      buildAlbum({ foreignAlbumId: 'single', title: 'Without U', albumType: 'Single' }),
+    ]
+
+    const result = pickLidarrAlbum(albums, buildSong({ mode: 'single', title: 'Without U ft. Example & Other' }))
+
+    expect(result?.album.foreignAlbumId).toBe('single')
   })
 })
 

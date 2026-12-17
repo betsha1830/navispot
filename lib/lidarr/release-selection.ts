@@ -10,7 +10,7 @@ import type { SongToResolve } from './types'
 
 const MINIMUM_SIMILARITY = 0.6
 const BRACKETED_FEATURE_PATTERN = /\s*[([]\s*(?:feat\.?|ft\.?|featuring)\s[^)\]]*[)\]]/gi
-const TRAILING_FEATURE_PATTERN = /\s+(?:feat\.?|ft\.?|featuring)\s.*$/i
+const TRAILING_FEATURE_PATTERN = /\s+(?:feat\.?|ft\.?|featuring)\s.*?(?=\s*[([]|\s+[-–—]\s|$)/i
 const BRACKETED_VERSION_PATTERN =
   /\s*[([][^)\]]*\b(?:remix|mix|edit|vip|remaster(?:ed)?|version|live|bootleg|rework|extended)\b[^)\]]*[)\]]/gi
 const DASHED_VERSION_PATTERN =
@@ -30,8 +30,15 @@ interface Selection<T> {
   fellBackToAlbum: boolean
 }
 
+/**
+ * Normalises a title for comparison, dropping featured-artist credits (bracketed or trailing)
+ * so that `Song ft. Someone` compares equal to `Song`. Version suffixes such as remix, edit or
+ * VIP are kept, so they still distinguish releases.
+ */
 export const normaliseTitle = (title: string): string =>
-  normalizeAlbumName(stripTitleSuffix(title))
+  normalizeAlbumName(
+    stripTitleSuffix(title.replace(BRACKETED_FEATURE_PATTERN, '').replace(TRAILING_FEATURE_PATTERN, '')),
+  )
 
 /**
  * Cleans a song title for use as a search term only: drops featured artists and remix, edit,
