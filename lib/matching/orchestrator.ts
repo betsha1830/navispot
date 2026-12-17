@@ -176,8 +176,11 @@ export async function matchTrack(
     }
   }
 
+  let strictMatchError: string | undefined;
+
   if (opts.enableStrict) {
     const strictResult = await matchByStrict(client, spotifyTrack, undefined, signal);
+    strictMatchError = strictResult.matchError;
     strategyResults.push({
       strategy: 'strict',
       matched: strictResult.status === 'matched',
@@ -212,8 +215,15 @@ export async function matchTrack(
     status: hasAmbiguous ? 'ambiguous' : 'unmatched',
     candidates: bestResult.candidates,
     trackKey: trackTk,
+    ...(strictMatchError && { matchError: strictMatchError }),
   };
 }
+
+/**
+ * A readable reason for a matching failure, recorded on the track's match.
+ */
+export const describeMatchError = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 export async function matchTracks(
   client: NavidromeApiClient,
@@ -236,6 +246,9 @@ export async function matchTracks(
         track,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw error;
+      }
       results.push({
         spotifyTrack: track,
         navidromeSong: undefined,
@@ -243,6 +256,7 @@ export async function matchTracks(
         matchScore: 0,
         status: "unmatched",
         trackKey: getTrackKey(track),
+        matchError: describeMatchError(error),
       });
     }
   }

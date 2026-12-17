@@ -2,7 +2,7 @@ import { SpotifyTrack } from '@/types/spotify';
 import { TrackMatch } from '@/types/matching';
 import { NavidromeApiClient } from '@/lib/navidrome/client';
 import { NavidromeNativeSong } from '@/types/navidrome';
-import { convertNativeSongToNavidromeSong } from './orchestrator';
+import { convertNativeSongToNavidromeSong, describeMatchError } from './orchestrator';
 import { trackKey as getTrackKey } from '@/lib/spotify/track-identity';
 import { normalizeTitle as normalizeTitleFuzzy, normalizeArtistName as normalizeArtistNameFuzzy, hasVersionMismatch } from './fuzzy';
 
@@ -129,6 +129,7 @@ export async function matchByStrict(
       matchScore: 0,
       status: 'unmatched',
       trackKey: tk,
+      matchError: describeMatchError(error),
     };
   }
 }

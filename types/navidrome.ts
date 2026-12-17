@@ -48,6 +48,7 @@ export interface NavidromeNativeSong {
   compilation?: boolean;
   lyrics?: string;
   isrc?: string[];
+  missing?: boolean;
   tags?: {
     isrc?: string[];
     genre?: string[];

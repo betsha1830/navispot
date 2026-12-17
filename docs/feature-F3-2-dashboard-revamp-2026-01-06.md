@@ -1188,6 +1188,7 @@ async matchTracksDifferential(
   statistics: Statistics;
   newTracks: SpotifyTrack[];      // Tracks that needed matching
   cachedMatches: TrackMatch[];     // Tracks with cached status
+  staleCachedTrackCount: number;   // Cached matches whose song is gone or missing
 }>
 ```
 
@@ -1196,6 +1197,8 @@ async matchTracksDifferential(
 - For cached tracks, create `TrackMatch` objects from cached status
 - Combine both sets for return
 - Update progress callback with combined statistics
+
+**Missing songs (Navidrome 0.55+):** Navidrome keeps deleted or moved files in its library flagged `missing`, and its native `/api/song` endpoint returns them unless asked not to. Every NaviSpot `/api/song` search therefore sends `missing=false` and also drops any result with `missing: true`. Before reusing cached `matched`/`ambiguous` tracks, `matchTracksDifferential` verifies their `navidromeSongId`s via `NavidromeApiClient.getAvailableSongIds` (`/api/song?id=…&id=…&missing=false`, 100 IDs per request). Tracks whose song is no longer available are matched again and their cache entries rewritten, and a non-zero `staleCachedTrackCount` makes the Dashboard update the Navidrome playlist even when the Spotify snapshot is unchanged. If the verification request fails, a warning is logged and the cached matches are reused as before.
 
 #### File: `lib/export/playlist-exporter.ts`
 

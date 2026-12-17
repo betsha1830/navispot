@@ -13,4 +13,10 @@ export interface TrackMatch {
   candidates?: NavidromeSong[];
   trackKey: string;
   entryKey?: string;
+  /**
+   * Set when matching could not complete for this track (for example, a
+   * Navidrome search failed). Distinguishes a failed match from a confirmed
+   * no-match, so the track is neither removed from playlists nor cached.
+   */
+  matchError?: string;
 }

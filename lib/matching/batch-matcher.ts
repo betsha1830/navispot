@@ -43,6 +43,17 @@ export interface BatchMatchResult {
   duration: number;
 }
 
+export interface DifferentialMatchResult {
+  matches: TrackMatch[];
+  statistics: BatchMatchResult['statistics'];
+  newTracks: SpotifyTrack[];
+  cachedMatches: TrackMatch[];
+  staleCachedTrackCount: number;
+}
+
+const isReusableCachedMatch = (cachedStatus: TrackExportStatus): boolean =>
+  cachedStatus.status === 'matched' || cachedStatus.status === 'ambiguous';
+
 export interface BatchMatcher {
   matchPlaylist(
     playlistId: string,
@@ -59,7 +70,7 @@ export interface BatchMatcher {
     cachedTracks: Record<string, TrackExportStatus>,
     options?: BatchMatcherOptions,
     onProgress?: ProgressCallback
-  ): Promise<{ matches: TrackMatch[]; statistics: BatchMatchResult['statistics']; newTracks: SpotifyTrack[]; cachedMatches: TrackMatch[] }>;
+  ): Promise<DifferentialMatchResult>;
 }
 
 export class DefaultBatchMatcher implements BatchMatcher {
@@ -207,7 +218,7 @@ export class DefaultBatchMatcher implements BatchMatcher {
     cachedTracks: Record<string, TrackExportStatus>,
     options: BatchMatcherOptions = {},
     onProgress?: ProgressCallback
-  ): Promise<{ matches: TrackMatch[]; statistics: BatchMatchResult['statistics']; newTracks: SpotifyTrack[]; cachedMatches: TrackMatch[] }> {
+  ): Promise<DifferentialMatchResult> {
     const { signal, ...matcherOptions } = options;
     
     const orchestratorOptions: Partial<OrchestratorOptions> = {
@@ -221,10 +232,25 @@ export class DefaultBatchMatcher implements BatchMatcher {
     const tracksToMatch: SpotifyTrack[] = [];
     const tracksFromCache: Array<{ track: SpotifyTrack; cachedStatus: TrackExportStatus }> = [];
 
+    const unavailableSongIds = await this.findUnavailableSongIds(
+      tracks.flatMap((track) => {
+        const cachedStatus = cachedTracks[getTrackKey(track)];
+        return cachedStatus?.navidromeSongId && isReusableCachedMatch(cachedStatus) ? [cachedStatus.navidromeSongId] : [];
+      }),
+      signal,
+    );
+    let staleCachedTrackCount = 0;
+
     tracks.forEach(track => {
       const tk = getTrackKey(track);
       const cachedStatus = cachedTracks[tk];
-      if (cachedStatus) {
+      const isStale = !!cachedStatus?.navidromeSongId
+        && isReusableCachedMatch(cachedStatus)
+        && unavailableSongIds.has(cachedStatus.navidromeSongId);
+      if (isStale) {
+        staleCachedTrackCount++;
+      }
+      if (cachedStatus && !isStale) {
         tracksFromCache.push({ track, cachedStatus });
       } else {
         tracksToMatch.push(track);
@@ -344,7 +370,30 @@ export class DefaultBatchMatcher implements BatchMatcher {
       statistics,
       newTracks: tracksToMatch,
       cachedMatches,
+      staleCachedTrackCount,
     };
+  }
+
+  /**
+   * Finds which of the given cached Navidrome song IDs no longer exist or are
+   * flagged as missing. If the check itself fails, every ID is assumed to be
+   * available so the export carries on with the cached matches.
+   */
+  private async findUnavailableSongIds(songIds: string[], signal?: AbortSignal): Promise<Set<string>> {
+    if (songIds.length === 0) {
+      return new Set();
+    }
+
+    try {
+      const availableSongIds = await this.navidromeClient.getAvailableSongIds(songIds, signal);
+      return new Set(songIds.filter((songId) => !availableSongIds.has(songId)));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw error;
+      }
+      console.warn('Could not verify cached Navidrome song IDs; reusing cached matches.', error);
+      return new Set();
+    }
   }
 }
 

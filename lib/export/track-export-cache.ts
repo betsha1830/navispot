@@ -1,4 +1,5 @@
 import { SpotifyTrack } from '@/types/spotify';
+import { TrackMatch } from '@/types/matching';
 import { trackKey as getTrackKey } from '@/lib/spotify/track-identity';
 
 export interface TrackExportStatus {
@@ -64,6 +65,12 @@ export interface DiffResult {
     cachedStatus: TrackExportStatus;
   }>;
   removedTracks: string[];
+}
+
+export interface TrackExportCacheContents {
+  tracks: Record<string, TrackExportStatus>;
+  statistics: PlaylistExportData['statistics'];
+  hasFailedMatches: boolean;
 }
 
 const STORAGE_KEY_PREFIX = 'navispot-playlist-export-';
@@ -140,6 +147,13 @@ export function isPlaylistUpToDate(data: PlaylistExportData | PlaylistExportData
   }
   return data.spotifySnapshotId === currentSourceId;
 }
+
+/**
+ * A playlist whose source is unchanged still needs re-exporting when any of
+ * its cached Navidrome song IDs have gone stale (deleted, moved or missing).
+ */
+export const isPlaylistStillUpToDate = (sourceUnchanged: boolean, staleCachedTrackCount: number): boolean =>
+  sourceUnchanged && staleCachedTrackCount === 0;
 
 export function isPlaylistUpToDateV1(data: PlaylistExportData, currentSnapshotId: string): boolean {
   return data.spotifySnapshotId === currentSnapshotId;
@@ -222,3 +236,45 @@ export function clearExpiredCache(maxAgeDays: number = DEFAULT_MAX_AGE_DAYS): vo
     console.error('Failed to clear expired cache:', error);
   }
 }
+
+/**
+ * Builds the per-track export cache for a finished export. Tracks reused from
+ * the previous cache keep their cached status; freshly matched tracks record
+ * their new match. Tracks whose matching failed are left out of the cache, so
+ * the next export matches them again, and count as unmatched in the statistics.
+ */
+export const buildTrackExportCache = (
+  matches: TrackMatch[],
+  previousTracks: Record<string, TrackExportStatus> | undefined,
+  newTracks: SpotifyTrack[],
+  matchedAt: string,
+): TrackExportCacheContents => {
+  const newTrackKeys = new Set(newTracks.map(getTrackKey));
+  const tracks: Record<string, TrackExportStatus> = {};
+  const statistics = { total: matches.length, matched: 0, unmatched: 0, ambiguous: 0 };
+  let hasFailedMatches = false;
+
+  matches.forEach((match) => {
+    const trackKey = getTrackKey(match.spotifyTrack);
+    const cachedStatus = newTrackKeys.has(trackKey) ? undefined : previousTracks?.[trackKey];
+
+    if (!cachedStatus && match.matchError !== undefined) {
+      hasFailedMatches = true;
+      statistics.unmatched++;
+      return;
+    }
+
+    const trackStatus: TrackExportStatus = cachedStatus ?? {
+      spotifyTrackId: match.spotifyTrack.id || trackKey,
+      navidromeSongId: match.navidromeSong?.id,
+      status: match.status,
+      matchStrategy: match.matchStrategy,
+      matchScore: match.matchScore,
+      matchedAt,
+    };
+    tracks[trackKey] = trackStatus;
+    statistics[trackStatus.status]++;
+  });
+
+  return { tracks, statistics, hasFailedMatches };
+};
