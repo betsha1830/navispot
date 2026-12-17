@@ -13,8 +13,9 @@ export interface ReviewRow {
 
 /**
  * Builds one row per song in song order, merging songs that share a release into the row of
- * the first of them. A song without a result yet gets a pending row; songs without a release
- * are never merged.
+ * the first of them. A merged row is marked as fallen back to an album when any of its songs
+ * fell back. A song without a result yet gets a pending row; songs without a release are never
+ * merged.
  */
 export const groupResolvedSongs = (results: ResolveResult[], songs: SongToResolve[]): ReviewRow[] => {
   const resultsByKey = new Map(results.map((result) => [result.key, result]))
@@ -41,6 +42,7 @@ export const groupResolvedSongs = (results: ResolveResult[], songs: SongToResolv
     const existing = result.release ? rowsByAlbumId.get(result.release.foreignAlbumId) : undefined
     if (existing) {
       existing.songs.push(entry)
+      existing.fellBackToAlbum ||= result.fellBackToAlbum
       continue
     }
 

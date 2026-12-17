@@ -39,6 +39,24 @@ describe('groupResolvedSongs', () => {
     ])
   })
 
+  it('marks a merged row as fallen back to an album when a later song fell back', () => {
+    const rows = groupResolvedSongs(
+      [buildResult('a', buildRelease('r1')), { ...buildResult('b', buildRelease('r1')), fellBackToAlbum: true }],
+      [buildSong('a'), buildSong('b')],
+    )
+
+    expect(rows[0].fellBackToAlbum).toBe(true)
+  })
+
+  it('keeps a merged row marked as fallen back to an album when a later song did not fall back', () => {
+    const rows = groupResolvedSongs(
+      [{ ...buildResult('a', buildRelease('r1')), fellBackToAlbum: true }, buildResult('b', buildRelease('r1'))],
+      [buildSong('a'), buildSong('b')],
+    )
+
+    expect(rows[0].fellBackToAlbum).toBe(true)
+  })
+
   it('keeps unresolved songs as separate rows', () => {
     const rows = groupResolvedSongs(
       [buildResult('a', null), buildResult('b', null)],
