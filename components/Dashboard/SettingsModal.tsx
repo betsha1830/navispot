@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import { NavidromeApiClient } from "@/lib/navidrome/client"
 import { useAuth } from "@/lib/auth/auth-context"
 import {
@@ -50,7 +50,16 @@ export function SettingsModal({
   const [selectedSection, setActiveSection] = useState<SettingsSection>("data")
   const [showConfirm, setShowConfirm] = useState(false)
   const [status, setStatus] = useState<ActionStatus>({ kind: "idle" })
-  const { status: lidarrStatus, settings: lidarrSettings } = useLidarrStatus()
+  const {
+    status: lidarrStatus,
+    settings: lidarrSettings,
+    refresh: refreshLidarrStatus,
+  } = useLidarrStatus()
+  const wasOpenRef = useRef(isOpen)
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) refreshLidarrStatus()
+    wasOpenRef.current = isOpen
+  }, [isOpen, refreshLidarrStatus])
   const isLidarrEnabled = lidarrStatus?.enabled === true
   const activeSection: SettingsSection =
     selectedSection === "lidarr" && !isLidarrEnabled ? "data" : selectedSection

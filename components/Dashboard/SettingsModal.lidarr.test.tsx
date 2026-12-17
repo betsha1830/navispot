@@ -1,3 +1,4 @@
+import type React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SettingsModal } from './SettingsModal'
@@ -48,6 +49,19 @@ const stubStatusSequence = (firstStatus: LidarrStatus, laterStatus: () => Promis
   )
 }
 
+const settingsModal = (isOpen: boolean): React.ReactElement => (
+  <SettingsModal
+    isOpen={isOpen}
+    onClose={vi.fn()}
+    layout="default"
+    onLayoutChange={vi.fn()}
+    forceExportPlaylists={false}
+    onForceExportChange={vi.fn()}
+    exportPlaylistsAsPublic={false}
+    onExportPlaylistsAsPublicChange={vi.fn()}
+  />
+)
+
 const renderModal = (): ReturnType<typeof render> =>
   render(
     <SettingsModal
@@ -82,6 +96,25 @@ describe('SettingsModal Lidarr section', () => {
 
     await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/lidarr/status', expect.anything()))
     expect(screen.queryByRole('tab', { name: 'Lidarr' })).toBeNull()
+  })
+
+  it('rechecks the status when Settings opens after the first check failed', async () => {
+    let statusCallCount = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string): Promise<Response> => {
+        if (url !== '/api/lidarr/status') return jsonResponse(options)
+        statusCallCount += 1
+        if (statusCallCount === 1) throw new TypeError('Failed to fetch')
+        return jsonResponse({ enabled: true, authorised: false })
+      }),
+    )
+    const { rerender } = render(settingsModal(false))
+    await waitFor(() => expect(statusCallCount).toBe(1))
+
+    rerender(settingsModal(true))
+
+    expect(await screen.findByRole('tab', { name: 'Lidarr' })).toBeTruthy()
   })
 
   it('shows the Lidarr tab when the integration is enabled', async () => {
