@@ -52,6 +52,7 @@ import {
 import {
   loadPlaylistExportData,
   savePlaylistExportData,
+  buildTrackExportCache,
   getAllExportData,
   isPlaylistUpToDate,
   isPlaylistStillUpToDate,
@@ -1488,47 +1489,12 @@ export function Dashboard() {
           // Persist full export cache for liked songs (mirrors regular
           // playlist branch but with no navidromePlaylistId since favorites
           // are starred individually rather than collected into a playlist)
-          const tracksData: Record<string, TrackExportStatus> = {}
-          let matchedCount = 0
-          let unmatchedCount = 0
-          let ambiguousCount = 0
-
-          matches.forEach((match) => {
-            const track = match.spotifyTrack
-            const tk = getTrackKey(track)
-            const isFromCache =
-              cachedData?.tracks[tk] &&
-              !newTracks.some((t) => getTrackKey(t) === tk)
-
-            if (isFromCache && cachedData) {
-              tracksData[tk] = cachedData.tracks[tk]
-              const cachedStatus = cachedData.tracks[tk]
-              if (cachedStatus.status === "matched") {
-                matchedCount++
-              } else if (cachedStatus.status === "ambiguous") {
-                ambiguousCount++
-              } else {
-                unmatchedCount++
-              }
-            } else {
-              tracksData[tk] = {
-                spotifyTrackId: track.id || tk,
-                navidromeSongId: match.navidromeSong?.id,
-                status: match.status,
-                matchStrategy: match.matchStrategy,
-                matchScore: match.matchScore,
-                matchedAt: new Date().toISOString(),
-              }
-
-              if (match.status === "matched") {
-                matchedCount++
-              } else if (match.status === "ambiguous") {
-                ambiguousCount++
-              } else {
-                unmatchedCount++
-              }
-            }
-          })
+          const exportCache = buildTrackExportCache(
+            matches,
+            cachedData?.tracks,
+            newTracks,
+            new Date().toISOString(),
+          )
 
           const updatedCache: PlaylistExportData = {
             spotifyPlaylistId: item.id,
@@ -1536,13 +1502,8 @@ export function Dashboard() {
             playlistName: item.name,
             exportedAt: new Date().toISOString(),
             trackCount: tracks.length,
-            tracks: tracksData,
-            statistics: {
-              total: tracks.length,
-              matched: matchedCount,
-              unmatched: unmatchedCount,
-              ambiguous: ambiguousCount,
-            },
+            tracks: exportCache.tracks,
+            statistics: { ...exportCache.statistics, total: tracks.length },
           }
           savePlaylistExportData(item.id, updatedCache)
           setTrackExportCache((prev) =>
@@ -1629,63 +1590,25 @@ export function Dashboard() {
           }
 
           if (cacheablePlaylistId) {
-            const tracksData: Record<string, TrackExportStatus> = {}
-
-            let matchedCount = 0
-            let unmatchedCount = 0
-            let ambiguousCount = 0
-
-            matches.forEach((match) => {
-              const track = match.spotifyTrack
-              const tk = getTrackKey(track)
-              const isFromCache =
-                cachedData?.tracks[tk] &&
-                !newTracks.some((t) => getTrackKey(t) === tk)
-
-              if (isFromCache && cachedData) {
-                tracksData[tk] = cachedData.tracks[tk]
-                const cachedStatus = cachedData.tracks[tk]
-                if (cachedStatus.status === "matched") {
-                  matchedCount++
-                } else if (cachedStatus.status === "ambiguous") {
-                  ambiguousCount++
-                } else {
-                  unmatchedCount++
-                }
-              } else {
-                tracksData[tk] = {
-                  spotifyTrackId: track.id || tk,
-                  navidromeSongId: match.navidromeSong?.id,
-                  status: match.status,
-                  matchStrategy: match.matchStrategy,
-                  matchScore: match.matchScore,
-                  matchedAt: new Date().toISOString(),
-                }
-
-                if (match.status === "matched") {
-                  matchedCount++
-                } else if (match.status === "ambiguous") {
-                  ambiguousCount++
-                } else {
-                  unmatchedCount++
-                }
-              }
-            })
+            const exportCache = buildTrackExportCache(
+              matches,
+              cachedData?.tracks,
+              newTracks,
+              new Date().toISOString(),
+            )
+            // Without a snapshot the playlist is never treated as up to date,
+            // so the next export retries the tracks whose matching failed
+            const cachedSnapshotId = exportCache.hasFailedMatches ? "" : itemSnapshotId
 
             const updatedCache: PlaylistExportData = {
               spotifyPlaylistId: item.id,
-              spotifySnapshotId: itemSnapshotId,
+              spotifySnapshotId: cachedSnapshotId,
               playlistName: item.name,
               navidromePlaylistId: cacheablePlaylistId,
               exportedAt: new Date().toISOString(),
               trackCount: tracks.length,
-              tracks: tracksData,
-              statistics: {
-                total: tracks.length,
-                matched: matchedCount,
-                unmatched: unmatchedCount,
-                ambiguous: ambiguousCount,
-              },
+              tracks: exportCache.tracks,
+              statistics: { ...exportCache.statistics, total: tracks.length },
             }
             savePlaylistExportData(item.id, updatedCache)
             setTrackExportCache((prev) =>
@@ -1697,7 +1620,7 @@ export function Dashboard() {
               await navidromeClient.updatePlaylistComment(cacheablePlaylistId, {
                 spotifyPlaylistId: item.id,
                 navidromePlaylistId: cacheablePlaylistId,
-                spotifySnapshotId: itemSnapshotId,
+                spotifySnapshotId: cachedSnapshotId,
                 exportedAt: updatedCache.exportedAt,
                 trackCount: tracks.length,
               }, signal)

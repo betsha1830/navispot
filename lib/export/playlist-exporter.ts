@@ -112,6 +112,7 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
 
     const matchedTracks = matches.filter((m) => m.status === 'matched' && m.navidromeSong);
     const unmatchedCount = matches.filter((m) => m.status !== 'matched' || !m.navidromeSong).length;
+    const failedMatchCount = matches.filter((m) => m.matchError !== undefined).length;
 
     skipped = skipUnmatched ? unmatchedCount : 0;
 
@@ -212,7 +213,7 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
           const existingSongIds = existingTracks.tracks.map(t => t.mediaFileId || t.id);
           const existingIdSet = new Set(existingSongIds);
 
-          if (arraysEqual(existingSongIds, songIds)) {
+          if (failedMatchCount === 0 && arraysEqual(existingSongIds, songIds)) {
             exported = songIds.length;
             playlistId = options.existingPlaylistId;
             synchronised = true;
@@ -223,10 +224,14 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
           playlistId = options.existingPlaylistId;
           const newSongIds = songIds.filter(id => !existingIdSet.has(id));
           const songIdSet = new Set(songIds);
-          const removedEntryIndices = existingTracks.tracks
-            .map((t, i) => ({ mediaFileId: t.mediaFileId || t.id, index: i }))
-            .filter(({ mediaFileId }) => !songIdSet.has(mediaFileId))
-            .map(({ index }) => index);
+          // A track whose match failed may still be in the playlist, so
+          // nothing is removed until every track has been matched.
+          const removedEntryIndices = failedMatchCount > 0
+            ? []
+            : existingTracks.tracks
+              .map((t, i) => ({ mediaFileId: t.mediaFileId || t.id, index: i }))
+              .filter(({ mediaFileId }) => !songIdSet.has(mediaFileId))
+              .map(({ index }) => index);
 
           if (newSongIds.length > 0) {
             const addResult = await this.navidromeClient.updatePlaylist(
@@ -257,6 +262,16 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
           }
 
           exported = songIds.length;
+
+          if (failedMatchCount > 0) {
+            errors.push({
+              trackName: 'N/A',
+              artistName: 'N/A',
+              reason: describeFailedMatches(failedMatchCount),
+            });
+            break;
+          }
+
           synchronised = true;
           break;
         }
@@ -355,6 +370,9 @@ function arraysEqual(a: string[], b: string[]): boolean {
   }
   return true;
 }
+
+const describeFailedMatches = (failedMatchCount: number): string =>
+  `Could not match ${failedMatchCount} ${failedMatchCount === 1 ? 'track' : 'tracks'} against Navidrome, so no existing playlist entries were removed`;
 
 /**
  * The Navidrome playlist ID to record in the export cache, or undefined when
