@@ -277,6 +277,8 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
     // on the new playlist; for 'append'/'overwrite'/'update' we PATCH it onto
     // the existing playlist. Errors here are non-fatal — tracks are exported
     // either way, only the visibility may be left unchanged.
+    const hasTrackErrors = errors.length > 0;
+
     if (playlistId) {
       checkAbort();
       const visibilityResult = await this.navidromeClient.updatePlaylistVisibility(playlistId, isPublic, signal);
@@ -299,7 +301,7 @@ export class DefaultPlaylistExporter implements PlaylistExporter {
       });
     }
 
-    const success = errors.length === 0 && (exported > 0 || synchronised);
+    const success = !hasTrackErrors && (exported > 0 || synchronised);
 
     return {
       success,

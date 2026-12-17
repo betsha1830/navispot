@@ -102,6 +102,23 @@ describe('DefaultPlaylistExporter with no matched tracks', () => {
   });
 });
 
+describe('DefaultPlaylistExporter visibility failures', () => {
+  it('keeps an otherwise successful update cacheable when only the visibility change fails', async () => {
+    const client = makeClient(['gone-1']);
+    client.updatePlaylistVisibility.mockResolvedValue({ success: false, error: 'Forbidden' });
+
+    const result = await makeExporter(client).exportPlaylist('Road Trip', [makeUnmatched('a')], {
+      mode: 'update',
+      existingPlaylistId: 'playlist-1',
+    });
+
+    expect({ cacheableId: getCacheablePlaylistId(result), reasons: result.errors.map(({ reason }) => reason) }).toEqual({
+      cacheableId: 'playlist-1',
+      reasons: ['Failed to set playlist visibility: Forbidden'],
+    });
+  });
+});
+
 describe('getCacheablePlaylistId', () => {
   it('returns the playlist id for a successful export', () => {
     expect(getCacheablePlaylistId(makeResult({ success: true }))).toBe('playlist-1');
